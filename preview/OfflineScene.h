@@ -5,6 +5,7 @@
 #include "BackpackConfig.h"
 #include "ui/PanelView.h"
 #include "ui/PointerPressGate.h"
+#include "PreviewFonts.h"
 #include <imgui_impl_dx11.h>
 
 namespace preview
@@ -24,6 +25,7 @@ namespace preview
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> _image;
         ui::ViewState _view;
         ui::PointerPressGate _gate;
+        std::array<void*, rpsui::api::framework::kFontRoleCount> _fonts{};
     };
     class OfflineScene
     {

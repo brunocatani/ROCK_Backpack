@@ -11,7 +11,7 @@ namespace rock_backpack::ui
     {
         try {
             if (path.empty() || !path.is_absolute() || !model.available) return false;
-            nlohmann::json data{{"schema",5},{"columns",model.grid.columns()},{"rows",model.grid.rows()}};
+            nlohmann::json data{{"schema",5},{"columns",model.grid.columns()},{"rows",model.grid.rows()},{"holsters",model.holstersAvailable}};
             data["items"] = nlohmann::json::array();
             for (const auto& item : model.items) if (const auto* entry = model.grid.find(item.storageId)) {
                 data["items"].push_back({{"id",entry->id},{"appearance",item.appearance},{"name",item.name},{"form",item.formId},
@@ -36,7 +36,7 @@ namespace rock_backpack::ui
             if (data.is_discarded() || (data.at("schema") < 2 || data.at("schema") > 5)) return {};
             const auto columns = data.at("columns").get<unsigned>(), rows = data.at("rows").get<unsigned>();
             if (!columns || !rows || columns > 32 || rows > 32 || !data.at("items").is_array()) return {};
-            Model result; result.generation = 1; result.available = true;
+            Model result; result.generation = 1; result.available = true; result.holstersAvailable = data.value("holsters", false);
             result.grid = storage::Grid(columns, rows);
             result.status = "CAPTURED BACKPACK / DESKTOP SIMULATION  -  F5 reloads the last captured inventory and models.";
             for (const auto& value : data.at("items")) {

@@ -21,6 +21,7 @@ namespace rock_backpack::virtual_holsters
         else if (GetModuleHandleW(L"VirtualHolsters.dll")) logger::warn("Virtual Holsters loaded without its v1 API; holstered weapons count as backpack items");
         else logger::info("Virtual Holsters absent");
     }
+    bool available() noexcept { return api && api->IsInitialized(); }
     bool occupied(Names& names) noexcept
     {
         if (!api || !api->IsInitialized()) return false;

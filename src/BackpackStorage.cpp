@@ -4,6 +4,7 @@
 #include "BackpackWeight.h"
 #include "BackpackItemService.h"
 #include "BackpackScene.h"
+#include "VirtualHolsters.h"
 #include <algorithm>
 #include <cstring>
 #include <charconv>
@@ -310,7 +311,7 @@ namespace rock_backpack
             result->status=status+" | Some older backpack items are still unavailable.";
         result->available=_nativeReady && _nativeAccess && _active<kBags;
         if(!result->available) return result;
-        result->grid=_native.grid;
+        result->grid=_native.grid; result->holstersAvailable=virtual_holsters::available();
         for(const auto& record:_native.records) {
             const auto* entry=_native.grid.find(record.id); if(!entry) continue;
             const auto value=nativeRow(record.id); if(!value.formId) continue;

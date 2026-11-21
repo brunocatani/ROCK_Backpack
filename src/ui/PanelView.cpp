@@ -3,9 +3,13 @@
 #include "HolsterSlots.h"
 #include <RPS_UI_Framework/ThemeStyle.h>
 #include <algorithm>
+#include <array>
+#include <cfloat>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 namespace rock_backpack::ui
 {
@@ -19,24 +23,89 @@ namespace rock_backpack::ui
     }
     namespace
     {
-        // Theme roles.
-        ImU32 ink() { return theme::packed(theme::current().text); }
-        ImU32 muted() { return theme::packed(theme::current().textMuted); }
-        ImU32 edge() { return theme::packed(theme::current().border); }
-        ImU32 accent() { return theme::packed(theme::current().accent); }
+        using rpsui::api::framework::FontRole;
+        const rpsui::api::framework::Theme& roles() { return theme::current(); }
+        ImU32 ink(float alpha = 1.f) { return theme::packed(roles().text, alpha); }
+        ImU32 muted(float alpha = 1.f) { return theme::packed(roles().textMuted, alpha); }
+        ImU32 accent(float alpha = 1.f) { return theme::packed(roles().accent, alpha); }
+        ImU32 edge() { return theme::packed(roles().border); }
+        ImU32 rule() { return theme::packed(roles().divider); }
         struct Rect {
             ImVec2 min, max;
             bool contains(ImVec2 p) const { return p.x >= min.x && p.y >= min.y && p.x < max.x && p.y < max.y; }
+            float width() const { return max.x - min.x; }
+            float height() const { return max.y - min.y; }
+            Rect inset(float x, float y) const { return {{min.x + x, min.y + y}, {max.x - x, max.y - y}}; }
         };
-        const Item* itemFor(const Model& model, storage::ItemId id)
+
+        // Layout in the panel's 1000 x 750 units: a title bar, the exterior or
+        // body column on the left, the interior on the right, and the selected
+        // item across the bottom.
+        constexpr float kTitleRule = 82, kColumnTop = 96, kContentTop = 154, kContentBottom = 556, kDetailRule = 570;
+        constexpr float kInteriorLeft = 362, kInteriorRight = 980;
+        constexpr Rect kRifleLeft{{20, kContentTop}, {112, 470}}, kRifleRight{{238, kContentTop}, {330, 470}}, kBottomMount{{20, 482}, {330, kContentBottom}};
+        constexpr Rect kExteriorChip{{20, kColumnTop}, {172, 142}}, kBodyChip{{178, kColumnTop}, {330, 142}};
+        constexpr Rect kClose{{926, 14}, {980, 68}};
+        constexpr Rect kPicture{{20, 584}, {226, 706}};
+
+        ImVec2 measure(FontRole role, float size, std::string_view text, float wrap = 0)
+        { return theme::font(role)->CalcTextSizeA(size, FLT_MAX, wrap, text.data(), text.data() + text.size()); }
+        void write(ImDrawList* draw, FontRole role, float size, ImVec2 at, ImU32 color, std::string_view text, float wrap = 0)
+        { draw->AddText(theme::font(role), size, at, color, text.data(), text.data() + text.size(), wrap); }
+        // One line inside rect, shrunk toward the theme's small size when it is
+        // too wide and clipped below that; align 0 is left, .5 centred.
+        void fitted(ImDrawList* draw, FontRole role, float size, Rect rect, ImU32 color, std::string_view text, float align = 0)
         {
-            const auto it = model.itemByStorageId.find(id);
-            return it == model.itemByStorageId.end() ? nullptr : &model.items[it->second];
+            const float smallest = (std::min)(size, roles().smallFontSize);
+            auto extent = measure(role, size, text);
+            if (extent.x > rect.width() && extent.x > 0) {
+                size = (std::max)(smallest, size * rect.width() / extent.x);
+                extent = measure(role, size, text);
+            }
+            draw->PushClipRect(rect.min, rect.max, true);
+            write(draw, role, size, {rect.min.x + (std::max)(0.f, rect.width() - extent.x) * align, rect.min.y + (rect.height() - extent.y) * .5f}, color, text);
+            draw->PopClipRect();
         }
-        void centered(ImDrawList* draw, Rect rect, const char* text, ImU32 color = muted())
+        // The settings menu's box: an accent tint and doubled accent outline
+        // when chosen, a lighter tint under the pointer.
+        void card(ImDrawList* draw, Rect rect, bool chosen, bool hovered, bool filled = true)
         {
-            const auto size = ImGui::CalcTextSize(text);
-            draw->AddText({(rect.min.x + rect.max.x - size.x) * .5f, (rect.min.y + rect.max.y - size.y) * .5f}, color, text);
+            const auto& t = roles();
+            if (filled) draw->AddRectFilled(rect.min, rect.max, theme::packed(t.surface), t.rounding);
+            if (chosen || hovered) draw->AddRectFilled(rect.min, rect.max, accent(chosen ? .20f : .12f), t.rounding);
+            draw->AddRect(rect.min, rect.max, chosen ? accent() : edge(), t.rounding, chosen ? t.borderWidth * 2 : t.borderWidth);
+        }
+        bool chip(const char* id, Rect rect, std::string_view label, bool chosen, ImU32 idle = 0)
+        {
+            ImGui::SetCursorScreenPos(rect.min);
+            const bool clicked = ImGui::InvisibleButton(id, {rect.width(), rect.height()});
+            const bool hovered = ImGui::IsItemHovered();
+            auto* draw = ImGui::GetWindowDrawList();
+            card(draw, rect, chosen, hovered);
+            fitted(draw, FontRole::Interface, roles().fontSize + 2, rect.inset(12, 0), chosen || hovered ? accent() : idle ? idle : muted(), label, .5f);
+            return clicked;
+        }
+        // A pressable action. The primary one is the page's solid accent fill.
+        bool button(const char* id, Rect rect, std::string_view label, bool enabled = true, bool primary = false)
+        {
+            ImGui::SetCursorScreenPos(rect.min);
+            ImGui::BeginDisabled(!enabled);
+            const bool clicked = ImGui::InvisibleButton(id, {rect.width(), rect.height()});
+            const bool hovered = enabled && ImGui::IsItemHovered(), held = enabled && ImGui::IsItemActive();
+            ImGui::EndDisabled();
+            const auto& t = roles();
+            auto* draw = ImGui::GetWindowDrawList();
+            ImU32 color{};
+            if (primary && enabled) {
+                draw->AddRectFilled(rect.min, rect.max, theme::packed(t.accent, held ? .75f : hovered ? 1.f : .88f), t.rounding);
+                color = theme::packed(t.onAccent);
+            } else {
+                draw->AddRectFilled(rect.min, rect.max, theme::packed(held ? t.pressed : hovered ? t.hover : t.surface), t.rounding);
+                draw->AddRect(rect.min, rect.max, hovered ? accent() : edge(), t.rounding, t.borderWidth);
+                color = !enabled ? theme::packed(t.textDisabled) : hovered ? accent() : ink();
+            }
+            fitted(draw, FontRole::Interface, t.fontSize, rect.inset(10, 0), color, label, .5f);
+            return clicked && enabled;
         }
         ImU32 mixed(const rpsui::api::framework::ThemeColor& from, const rpsui::api::framework::ThemeColor& to, float amount, float alpha = 1.f)
         {
@@ -48,8 +117,8 @@ namespace rock_backpack::ui
         // keeps them readable on the dark panel instead of black on black.
         void itemBackdrop(ImDrawList* draw, Rect rect, bool busy)
         {
-            const auto& t = theme::current();
-            if (busy) { draw->AddRectFilled(rect.min, rect.max, theme::packed(t.pending, .2f), 3.f); return; }
+            const auto& t = roles();
+            if (busy) { draw->AddRectFilled(rect.min, rect.max, theme::packed(t.pending, .2f), t.rounding); return; }
             constexpr rpsui::api::framework::ThemeColor light{ .50f, .52f, .50f, 1.f }, dark{ .27f, .29f, .28f, 1.f };
             const auto top = mixed(light, t.text, .10f), bottom = mixed(dark, t.text, .06f);
             draw->AddRectFilledMultiColor(rect.min, rect.max, top, top, bottom, bottom);
@@ -58,7 +127,7 @@ namespace rock_backpack::ui
         void itemPicture(ImDrawList* draw, Rect rect, const ItemImage& image, bool turn, float inset)
         {
             const auto width = float(turn ? image.height : image.width), height = float(turn ? image.width : image.height);
-            const float scale = (std::min)((rect.max.x - rect.min.x - inset * 2) / width, (rect.max.y - rect.min.y - inset * 2) / height);
+            const float scale = (std::min)((rect.width() - inset * 2) / width, (rect.height() - inset * 2) / height);
             const ImVec2 p{(rect.min.x + rect.max.x - width * scale) * .5f, (rect.min.y + rect.max.y - height * scale) * .5f};
             const ImVec2 end{p.x + width * scale, p.y + height * scale};
             const auto texture = reinterpret_cast<ImTextureID>(image.view.Get());
@@ -66,35 +135,53 @@ namespace rock_backpack::ui
             else draw->AddImage(texture, p, end);
         }
         bool drawable(const ItemImage* image) { return image && image->view && image->width && image->height; }
+        const Item* itemFor(const Model& model, storage::ItemId id)
+        {
+            const auto it = model.itemByStorageId.find(id);
+            return it == model.itemByStorageId.end() ? nullptr : &model.items[it->second];
+        }
+        std::string_view placeName(const storage::Entry& entry, const Item& item)
+        {
+            switch (entry.placement.location) {
+            case storage::Location::LeftRifle: return "Left mount";
+            case storage::Location::RightRifle: return "Right mount";
+            case storage::Location::Pistol: return "Bottom mount";
+            case storage::Location::Overflow: return "Overflow";
+            case storage::Location::Equipped: return "In hand";
+            case storage::Location::Holstered: return holster_slots::name(item.holster);
+            default: return "In the bag";
+            }
+        }
     }
 
     bool drawInventoryButton(float inventoryFullSeconds)
     {
         ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({float(kButtonWidth),float(kButtonHeight)});
         ImGui::Begin("Backpack inventory control", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-        ImGui::SetCursorPos({8,8}); ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,12.f);
-        const bool pressed = ImGui::Button("##Inventory", {float(kButtonWidth-16),float(kButtonHeight-16)});
-        const auto color = ImGui::IsItemHovered() ? accent() : ink();
+        const Rect face{{8,8},{float(kButtonWidth-8),float(kButtonHeight-8)}};
+        ImGui::SetCursorScreenPos(face.min);
+        const bool pressed = ImGui::InvisibleButton("##Inventory", {face.width(), face.height()});
+        const bool hovered = ImGui::IsItemHovered();
         auto* draw = ImGui::GetWindowDrawList();
-        auto* font = ImGui::GetFont(); const float size = 42.f;
-        const auto text = font->CalcTextSizeA(size,FLT_MAX,0,"INVENTORY");
-        draw->AddText(font,size,{(kButtonWidth-text.x)*.5f,(kButtonHeight-text.y)*.5f-(inventoryFullSeconds>0?18.f:0.f)},color,"INVENTORY");
-        if(inventoryFullSeconds>0) {
-            const auto notice=font->CalcTextSizeA(24.f,FLT_MAX,0,"INVENTORY FULL");
-            const int alpha=int(255*std::clamp(inventoryFullSeconds/.35f,0.f,1.f));
-            draw->AddText(font,24.f,{(kButtonWidth-notice.x)*.5f,float(kButtonHeight)-48},theme::packed(theme::current().pending,alpha/255.f),"INVENTORY FULL");
+        card(draw, face, false, hovered);
+        const float lift = inventoryFullSeconds > 0 ? 20.f : 0.f;
+        fitted(draw, FontRole::Strong, 52, {{face.min.x, face.min.y - lift}, {face.max.x, face.max.y - lift}}, hovered ? accent() : ink(), "Inventory", .5f);
+        if (inventoryFullSeconds > 0) {
+            const float alpha = std::clamp(inventoryFullSeconds / .35f, 0.f, 1.f);
+            fitted(draw, FontRole::Interface, 26, {{face.min.x, face.max.y - 64}, {face.max.x, face.max.y - 20}},
+                theme::packed(roles().pending, alpha), "Inventory full", .5f);
         }
-        draw->AddRect({8,8},{float(kButtonWidth-8),float(kButtonHeight-8)},color,12.f,3.f,ImDrawFlags_None);
-        ImGui::PopStyleVar(); ImGui::End();
+        ImGui::End();
         const auto mouse = ImGui::GetIO().MousePos;
         if (mouse.x >= 0 && mouse.y >= 0 && mouse.x <= kButtonWidth && mouse.y <= kButtonHeight) {
             auto* foreground = ImGui::GetForegroundDrawList();
-            foreground->AddCircleFilled(mouse,12,theme::packed(theme::current().background,.9f));
+            foreground->AddCircleFilled(mouse,12,theme::packed(roles().background,.9f));
             foreground->AddCircle(mouse,9,ink(),24,3);
             foreground->AddCircleFilled(mouse,3,ink());
         }
         return pressed;
     }
+
     std::optional<Action> drawPanel(const Model& model, ViewState& state,
         const IconTextures&, Hand hand, const ItemImage* stimpak, const char*, std::span<const ItemPicture> pictures)
     {
@@ -107,6 +194,8 @@ namespace rock_backpack::ui
             state.selectedIndex = model.items.size();
             for (std::size_t i = 0; i < model.items.size(); ++i) if (model.items[i].id == state.selected) state.selectedIndex = i;
         }
+        // Overflow is offered only while something actually overflows.
+        if (model.overflow.empty()) state.overflow = false;
         const auto submit = [&](const Item* item, ActionKind kind, storage::Placement destination = {}, storage::ItemId target = 0, unsigned quantity = 1) {
             if (action || hand == Hand::None || !model.available || (item && (item->id.empty() || item->id.size() >= Action{}.rowId.size()))) return;
             Action value{.kind = kind, .generation = model.generation, .presentation = state.presentation, .hand = hand,
@@ -114,64 +203,8 @@ namespace rock_backpack::ui
             if (item) std::memcpy(value.rowId.data(), item->id.data(), item->id.size());
             action = value;
         };
-        ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize({float(kWidth), float(kHeight)});
-        ImGui::Begin("Backpack", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-        auto* draw = ImGui::GetWindowDrawList();
-        draw->AddText({24, 18}, accent(), "MILITARY BACKPACK");
-        {
-            // Hands and holsters are on the body, not in the pack: their
-            // weight is shown apart and never added to the pack's load.
-            char load[96]; std::snprintf(load,sizeof(load),"PACK %.1f   HANDS & HOLSTERS %.1f",model.packWeight,model.carriedWeight);
-            draw->AddText({850-ImGui::CalcTextSize(load).x,18},muted(),load);
-        }
-        ImGui::SetCursorPos({865, 12}); if (ImGui::Button("CLOSE", {110, 34})) submit(nullptr, ActionKind::Close);
-        draw->AddLine({20, 54}, {980, 54}, edge(), 2);
-        draw->AddText({24, 68}, ink(), "EXTERIOR MOUNTS");
-        ImGui::SetCursorPos({380,64});
-        const auto switchView=[&](bool miscellaneous) {
-            state.miscellaneous=miscellaneous; state.overflow=false; state.carried=false; state.pressed=0; state.dragging=false;
-            state.selected.clear(); state.selectedIndex=model.items.size();
-        };
-        // Tabs size to their labels so the row fits the panel at any count.
-        const auto tab=[](const char* text){ return ImGui::Button(text,{ImGui::CalcTextSize(text).x+24,34}); };
-        if (tab("GRID")) switchView(false);
-        if(state.dragging && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
-            state.miscellaneous=state.overflow=state.carried=false;
-        }
-        ImGui::SameLine();
-        char label[64]; std::snprintf(label,sizeof(label),"MISC (%zu)",model.miscellaneous.size());
-        if (tab(label)) switchView(true);
-        ImGui::SameLine(); std::snprintf(label,sizeof(label),"OVERFLOW (%zu)",model.overflow.size());
-        if(tab(label)) { switchView(false); state.overflow=true; }
-        ImGui::SameLine(); std::snprintf(label,sizeof(label),"HANDS & HOLSTERS (%zu)",model.carried.size());
-        if(tab(label)) { switchView(false); state.carried=true; }
-        const Rect left{{24, 110}, {119, 399}}, right{{239, 110}, {334, 399}}, pistol{{24, 421}, {334, 510}};
-        const ImVec2 origin{380, 110};
-        const float cell = (std::min)(59.f, (std::min)(590.f / (std::max)(1u, model.grid.columns()), 424.f / (std::max)(1u, model.grid.rows())));
-        const Rect board{origin, {origin.x + cell * model.grid.columns(), origin.y + cell * model.grid.rows()}};
-        const auto mount = [&](Rect rect, const char* text) {
-            draw->AddRectFilled(rect.min, rect.max, theme::packed(theme::current().background));
-            draw->AddRect(rect.min, rect.max, edge(), 2); centered(draw, rect, text);
-        };
-        mount(left, "RIFLE L"); mount(right, "RIFLE R"); mount(pistol, "BOTTOM");
-        centered(draw, {{122, 173}, {237, 211}}, "BACKPACK");
-        centered(draw, {{122, 204}, {237, 242}}, "EXTERIOR");
-        draw->AddLine({358, 68}, {358, 536}, edge());
-        if (!state.miscellaneous && !state.overflow && !state.carried) for (unsigned y = 0; y < model.grid.rows(); ++y) for (unsigned x = 0; x < model.grid.columns(); ++x) {
-            const ImVec2 p{origin.x + x * cell, origin.y + y * cell};
-            draw->AddRectFilled(p, {p.x + cell, p.y + cell}, theme::packed(theme::current().surface));
-            draw->AddRect(p, {p.x + cell, p.y + cell}, edge());
-        }
-        const auto rectangle = [&](const storage::Entry& entry) {
-            switch (entry.placement.location) {
-            case storage::Location::LeftRifle: return left;
-            case storage::Location::RightRifle: return right;
-            case storage::Location::Pistol: return pistol;
-            default:
-                const auto size = storage::footprint(entry.kind, entry.placement.rotated);
-                const ImVec2 p{origin.x + cell * entry.placement.x, origin.y + cell * entry.placement.y};
-                return Rect{p, {p.x + cell * size.width, p.y + cell * size.height}};
-            }
+        const auto select = [&](const Item& item) {
+            state.selected = item.id; state.selectedIndex = static_cast<std::size_t>(&item - model.items.data());
         };
         state.missingPictures.clear();
         const auto imageFor = [&](const Item& item) -> const ItemImage* {
@@ -181,73 +214,195 @@ namespace rock_backpack::ui
                 state.missingPictures.push_back(item.appearance);
             return nullptr;
         };
+        // An item's picture filling rect, or its actual name when no picture
+        // exists yet; never an unrelated stand-in icon.
+        const auto showItem = [&](ImDrawList* draw, Rect rect, const Item& item, bool busy, bool turn, float inset, bool named = true) {
+            if (const auto* image = imageFor(item); drawable(image)) { itemBackdrop(draw, rect, busy); itemPicture(draw, rect, *image, turn, inset); }
+            else {
+                draw->AddRectFilled(rect.min, rect.max, theme::packed(roles().background), roles().rounding * .5f);
+                draw->AddRectFilled(rect.min, rect.max, busy ? theme::packed(roles().pending, .2f) : theme::packed(roles().selected), roles().rounding * .5f);
+                if (named) {
+                    draw->PushClipRect(rect.inset(4, 3).min, rect.inset(4, 3).max, true);
+                    write(draw, FontRole::Interface, roles().smallFontSize, {rect.min.x + 6, rect.min.y + 4}, ink(), item.name, rect.width() - 12);
+                    draw->PopClipRect();
+                }
+            }
+        };
+
+        ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize({float(kWidth), float(kHeight)});
+        ImGui::Begin("Backpack", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        auto* draw = ImGui::GetWindowDrawList();
+        const auto& t = roles();
         const auto pointer = ImGui::GetIO().MousePos;
+
+        // Title bar.
+        write(draw, FontRole::Interface, 16, {24, 14}, accent(), "ROCK BACKPACK");
+        write(draw, FontRole::Strong, 32, {24, 34}, ink(), "Military Backpack");
+        {
+            // What the pack holds, and apart from it what the body carries.
+            char pack[32], body[32];
+            std::snprintf(pack, sizeof(pack), "%.1f", model.packWeight);
+            std::snprintf(body, sizeof(body), "%.1f", model.carriedWeight);
+            float right = kClose.min.x - 24;
+            for (const auto& [caption, value] : {std::pair{"PACK", pack}, std::pair{"ON YOU", body}}) {
+                const float width = (std::max)(measure(FontRole::Interface, t.smallFontSize, caption).x, measure(FontRole::Strong, 28, value).x);
+                write(draw, FontRole::Interface, t.smallFontSize, {right - width, 14}, muted(), caption);
+                write(draw, FontRole::Strong, 28, {right - width, 36}, ink(), value);
+                right -= width + 32;
+            }
+        }
+        if (button("##close", kClose, "X")) submit(nullptr, ActionKind::Close);
+        draw->AddLine({0, kTitleRule}, {float(kWidth), kTitleRule}, rule());
+
+        // Left column: the bag's exterior mounts, or what is carried on the body.
+        if (chip("##exterior", kExteriorChip, "Backpack", !state.body)) state.body = false;
+        if (chip("##body", kBodyChip, "On you", state.body)) state.body = true;
+        draw->AddLine({346, kColumnTop}, {346, kContentBottom}, rule());
+        if (!state.body) {
+            for (const auto& [rect, label] : {std::pair{kRifleLeft, "Left"}, std::pair{kRifleRight, "Right"}, std::pair{kBottomMount, "Bottom"}}) {
+                card(draw, rect, false, false);
+                write(draw, FontRole::Interface, t.smallFontSize, {rect.min.x + 10, rect.min.y + 5}, muted(), label);
+            }
+        } else {
+            const auto carried = [&](bool holstered, std::uint8_t slot) -> const Item* {
+                for (const auto index : model.carried) {
+                    const auto* entry = model.grid.find(model.items[index].storageId);
+                    if (entry && (entry->placement.location == storage::Location::Holstered) == holstered && (!holstered || model.items[index].holster == slot))
+                        return &model.items[index];
+                }
+                return nullptr;
+            };
+            const auto bodySlot = [&](const char* id, Rect rect, std::string_view label, const Item* item) {
+                ImGui::SetCursorScreenPos(rect.min);
+                const bool clicked = ImGui::InvisibleButton(id, {rect.width(), rect.height()});
+                const bool hovered = item && ImGui::IsItemHovered();
+                const bool chosen = item && state.selected == item->id;
+                card(draw, rect, chosen, hovered);
+                write(draw, FontRole::Interface, t.smallFontSize, {rect.min.x + 10, rect.min.y + 5}, chosen || hovered ? accent() : muted(), label);
+                const Rect inner{{rect.min.x + 6, rect.min.y + 28}, {rect.max.x - 6, rect.max.y - 6}};
+                if (item) showItem(draw, inner, *item, false, false, 3);
+                else fitted(draw, FontRole::Interface, t.smallFontSize, inner, theme::packed(t.textDisabled), "Empty", .5f);
+                if (clicked && item) select(*item);
+            };
+            bodySlot("##hand", {{20, kContentTop}, {330, 224}}, "In hand", carried(false, 0));
+            if (model.holstersAvailable) {
+                // Laid out as worn: shoulders, chest, hips, then the lower back.
+                constexpr std::array<std::pair<std::uint8_t, Rect>, 7> slots{{
+                    {1, {{20, 232}, {172, 307}}}, {2, {{178, 232}, {330, 307}}},
+                    {6, {{20, 315}, {172, 390}}}, {7, {{178, 315}, {330, 390}}},
+                    {3, {{20, 398}, {172, 473}}}, {4, {{178, 398}, {330, 473}}},
+                    {5, {{20, 481}, {330, kContentBottom}}}}};
+                for (const auto& [slot, rect] : slots) {
+                    char id[16]; std::snprintf(id, sizeof(id), "##holster%u", unsigned(slot));
+                    bodySlot(id, rect, holster_slots::name(slot), carried(true, slot));
+                }
+            } else {
+                const auto text = "Virtual Holsters is not loaded. Only the weapon in your hand is carried outside the backpack.";
+                write(draw, FontRole::Interface, t.smallFontSize, {24, 244}, muted(), text, 300);
+            }
+        }
+
+        // Right column: the interior grid, or the overflow that did not fit.
+        const float cell = std::floor((std::min)((kInteriorRight - kInteriorLeft) / (std::max)(1u, model.grid.columns()),
+            (kContentBottom - kContentTop) / (std::max)(1u, model.grid.rows())));
+        // The board is centred in its column; its title and overflow chip align to it.
+        const ImVec2 origin{std::floor(kInteriorLeft + (kInteriorRight - kInteriorLeft - cell * model.grid.columns()) * .5f), kContentTop};
+        const Rect board{origin, {origin.x + cell * model.grid.columns(), origin.y + cell * model.grid.rows()}};
+        const Rect overflowChip{{board.max.x - 190, kColumnTop}, {board.max.x, 142}};
+        {
+            unsigned used{};
+            for (const auto index : model.grid.spatialIndices()) {
+                const auto& entry = model.grid.entries()[index];
+                if (entry.placement.location != storage::Location::Interior) continue;
+                const auto size = storage::footprint(entry.kind, entry.placement.rotated); used += size.width * size.height;
+            }
+            const char* title = state.overflow ? "Overflow" : "Interior";
+            write(draw, FontRole::Strong, 26, {board.min.x, 104}, ink(), title);
+            char detail[64];
+            if (state.overflow) std::snprintf(detail, sizeof(detail), "Did not fit");
+            else std::snprintf(detail, sizeof(detail), "%u of %u cells", used, model.grid.columns() * model.grid.rows());
+            const float x = board.min.x + measure(FontRole::Strong, 26, title).x + 16;
+            fitted(draw, FontRole::Interface, t.fontSize, {{x, 104}, {model.overflow.empty() ? board.max.x : overflowChip.min.x - 10, 134}}, muted(), detail);
+        }
+        if (!model.overflow.empty()) {
+            char label[48];
+            if (state.overflow) std::snprintf(label, sizeof(label), "Back to bag");
+            else std::snprintf(label, sizeof(label), "Overflow (%zu)", model.overflow.size());
+            if (chip("##overflow", overflowChip, label, state.overflow, theme::packed(t.pending))) {
+                state.overflow = !state.overflow; state.pressed = 0; state.dragging = false;
+            }
+        }
+        if (!state.overflow) for (unsigned y = 0; y < model.grid.rows(); ++y) for (unsigned x = 0; x < model.grid.columns(); ++x) {
+            const ImVec2 p{origin.x + x * cell, origin.y + y * cell};
+            draw->AddRectFilled(p, {p.x + cell, p.y + cell}, theme::packed(t.surface));
+            draw->AddRect(p, {p.x + cell, p.y + cell}, rule());
+        }
+        if (!state.overflow) draw->AddRect(board.min, board.max, edge(), 0, t.borderWidth);
+
+        const auto rectangle = [&](const storage::Entry& entry) {
+            switch (entry.placement.location) {
+            case storage::Location::LeftRifle: return kRifleLeft;
+            case storage::Location::RightRifle: return kRifleRight;
+            case storage::Location::Pistol: return kBottomMount;
+            default: {
+                const auto size = storage::footprint(entry.kind, entry.placement.rotated);
+                const ImVec2 p{origin.x + cell * entry.placement.x, origin.y + cell * entry.placement.y};
+                return Rect{p, {p.x + cell * size.width, p.y + cell * size.height}};
+            }
+            }
+        };
         const storage::Entry* hovered{};
         for (const auto index : model.grid.spatialIndices()) {
             const auto& entry = model.grid.entries()[index];
-            if ((state.miscellaneous || state.overflow || state.carried) && entry.placement.location == storage::Location::Interior) continue;
+            const bool interior = entry.placement.location == storage::Location::Interior;
+            if ((state.overflow && interior) || (state.body && !interior)) continue;
             const auto* item = itemFor(model, entry.id); if (!item) continue;
             const auto rect = rectangle(entry);
-            const auto* image = imageFor(*item);
-            itemBackdrop(draw, {{rect.min.x + 2, rect.min.y + 2}, {rect.max.x - 2, rect.max.y - 2}}, entry.busy);
-            if (drawable(image)) {
-                const bool turn = entry.placement.rotated || entry.placement.location == storage::Location::LeftRifle || entry.placement.location == storage::Location::RightRifle;
-                itemPicture(draw, rect, *image, turn, 4);
-            } else {
-                // Missing previews keep the actual name; never substitute an unrelated item icon.
-                draw->PushClipRect({rect.min.x + 5, rect.min.y + 4}, {rect.max.x - 5, rect.max.y - 4}, true);
-                draw->AddText(ImGui::GetFont(), 13.f, {rect.min.x + 5, rect.min.y + 5}, muted(), item->name.c_str(), nullptr, rect.max.x - rect.min.x - 10);
-                draw->PopClipRect();
-            }
+            const bool turn = entry.placement.rotated || entry.placement.location == storage::Location::LeftRifle || entry.placement.location == storage::Location::RightRifle;
+            // A mount keeps its caption above the item, like the body slots.
+            const Rect area = interior ? rect.inset(2, 2) : Rect{{rect.min.x + 6, rect.min.y + 28}, {rect.max.x - 6, rect.max.y - 6}};
+            showItem(draw, area, *item, entry.busy, turn, 4);
             if (entry.count > 1) {
                 char number[24]; std::snprintf(number, sizeof(number), "%u", entry.count);
-                const auto extent = ImGui::CalcTextSize(number);
-                draw->AddText({rect.max.x - extent.x - 5, rect.max.y - extent.y - 3}, ink(), number);
+                const auto extent = measure(FontRole::Mono, t.smallFontSize, number);
+                const ImVec2 at{rect.max.x - extent.x - 6, rect.max.y - extent.y - 4};
+                draw->AddRectFilled({at.x - 3, at.y - 1}, {rect.max.x - 3, rect.max.y - 3}, theme::packed(t.background, .78f), t.rounding * .5f);
+                write(draw, FontRole::Mono, t.smallFontSize, at, ink(), number);
             }
-            draw->AddRect(rect.min, rect.max, state.selected == item->id ? accent() : edge(), 1, state.selected == item->id ? 2.f : 1.f);
+            const bool chosen = state.selected == item->id;
+            draw->AddRect(rect.min, rect.max, chosen ? accent() : edge(), t.rounding * .5f, chosen ? t.borderWidth * 2 + 1 : t.borderWidth);
             if (rect.contains(pointer)) hovered = &entry;
         }
-        if (state.miscellaneous || state.overflow || state.carried) {
-            const auto& rows=state.carried?model.carried:state.overflow?model.overflow:model.miscellaneous;
-            ImGui::SetCursorPos(origin);
-            ImGui::BeginChild(state.carried?"Hands and holsters":state.overflow?"Overflow items":"Miscellaneous items",{590,424},ImGuiChildFlags_Borders);
-            if (rows.empty()) ImGui::TextWrapped(state.carried?"Weapons in your hands and in Virtual Holsters appear here. They use no backpack space and do not add to the pack's weight.":state.overflow?"No overflow. Existing items and forced rewards that do not fit appear here.":"Holotapes, bobbleheads and other miscellaneous items appear here.");
+        if (state.overflow) {
+            ImGui::SetCursorPos(board.min);
+            ImGui::BeginChild("Overflow items", {board.width(), kContentBottom - kContentTop}, ImGuiChildFlags_None);
+            constexpr float row = 70;
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 6});
             ImGuiListClipper clipper;
-            clipper.Begin(int(rows.size()),48.f);
-            while (clipper.Step()) for (int row=clipper.DisplayStart; row<clipper.DisplayEnd; ++row) {
-                const auto itemIndex=rows[std::size_t(row)];
-                const auto& item=model.items[itemIndex];
+            clipper.Begin(int(model.overflow.size()), row);
+            while (clipper.Step()) for (int line = clipper.DisplayStart; line < clipper.DisplayEnd; ++line) {
+                const auto& item = model.items[model.overflow[std::size_t(line)]];
+                const auto* entry = model.grid.find(item.storageId); if (!entry) continue;
                 ImGui::PushID(item.id.c_str());
-                const auto p=ImGui::GetCursorScreenPos();
-                (void)ImGui::Selectable("##item",state.selected==item.id,0,{0,44});
-                if(ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-                    state.selected=item.id; state.selectedIndex=itemIndex;
-                    if(const auto* entry=model.grid.find(item.storageId);entry && !entry->busy && !storage::onBody(entry->placement.location)) {
-                        state.pressed=entry->id; state.pressPosition=pointer; state.rotated=entry->placement.rotated;
-                        state.offsetX=state.offsetY=0;
-                    }
+                const auto p = ImGui::GetCursorScreenPos();
+                const float width = ImGui::GetContentRegionAvail().x;
+                (void)ImGui::InvisibleButton("##row", {width, row - 6});
+                const bool rowHovered = ImGui::IsItemHovered();
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+                    select(item);
+                    if (!entry->busy) { state.pressed = entry->id; state.pressPosition = pointer; state.rotated = entry->placement.rotated; state.offsetX = state.offsetY = 0; }
                 }
-                auto* listDraw=ImGui::GetWindowDrawList();
-                const auto* image=imageFor(item);
-                if (drawable(image)) {
-                    // Wide enough for a long gun's silhouette at row height.
-                    const Rect thumb{p,{p.x+88,p.y+44}};
-                    itemBackdrop(listDraw,thumb,false);
-                    itemPicture(listDraw,thumb,*image,false,2);
-                }
-                const float endX=p.x+ImGui::GetContentRegionAvail().x;
-                float nameEnd=endX-75;
-                if(state.carried) {
-                    const auto where=item.holster?holster_slots::name(item.holster):std::string_view{"In hand"};
-                    nameEnd=endX-235;
-                    listDraw->AddText({nameEnd+10,p.y+11},muted(),where.data(),where.data()+where.size());
-                }
-                listDraw->PushClipRect({p.x+96,p.y},{nameEnd,p.y+44},true);
-                listDraw->AddText({p.x+96,p.y+11},ink(),item.name.c_str()); listDraw->PopClipRect();
-                char count[24]; std::snprintf(count,sizeof(count),"x%u",item.count);
-                listDraw->AddText({endX-70,p.y+11},muted(),count);
+                auto* list = ImGui::GetWindowDrawList();
+                const Rect box{p, {p.x + width, p.y + row - 6}};
+                card(list, box, state.selected == item.id, rowHovered);
+                showItem(list, {{p.x + 8, p.y + 6}, {p.x + 148, p.y + row - 12}}, item, entry->busy, false, 3, false);
+                char meta[48]; std::snprintf(meta, sizeof(meta), "x%u   %.1f", entry->count, item.weight * entry->count);
+                const float metaWidth = measure(FontRole::Mono, t.fontSize, meta).x;
+                fitted(list, FontRole::Interface, t.fontSize, {{p.x + 162, p.y}, {box.max.x - metaWidth - 24, box.max.y}}, ink(), item.name);
+                write(list, FontRole::Mono, t.fontSize, {box.max.x - metaWidth - 14, p.y + (row - 6 - t.fontSize) * .5f}, muted(), meta);
                 ImGui::PopID();
             }
+            ImGui::PopStyleVar();
             ImGui::EndChild();
         }
         if (hovered && !state.dragging) if (const auto* item = itemFor(model, hovered->id)) {
@@ -259,13 +414,12 @@ namespace rock_backpack::ui
                 itemBackdrop(tip, area, false); itemPicture(tip, area, *image, false, 6);
                 ImGui::Dummy({220, 110});
             }
-            ImGui::Text("%u  /  %.2f weight", hovered->count, item->weight * hovered->count);
+            ImGui::TextDisabled("x%u   %.2f weight", hovered->count, item->weight * hovered->count);
             if (hovered->busy) ImGui::TextUnformatted("Transfer in progress");
             ImGui::EndTooltip();
         }
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !hovered->busy) {
-            const auto* item = itemFor(model, hovered->id);
-            state.selected = item->id; state.selectedIndex = static_cast<std::size_t>(item - model.items.data());
+            select(*itemFor(model, hovered->id));
             state.pressed = hovered->id; state.pressPosition = pointer; state.rotated = hovered->placement.rotated;
             state.offsetX = state.offsetY = 0;
             if (hovered->placement.location == storage::Location::Interior) {
@@ -273,15 +427,19 @@ namespace rock_backpack::ui
                 state.offsetY = unsigned((pointer.y - origin.y) / cell) - hovered->placement.y;
             }
         }
-        if (state.pressed && ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 5)) state.dragging = true;
+        if (state.pressed && ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 5)) {
+            // Dragging an overflow item brings the bag back under the pointer.
+            if (!state.dragging && state.overflow) state.overflow = false;
+            state.dragging = true;
+        }
         const auto* dragged = model.grid.find(state.pressed);
         if (state.dragging && dragged) {
             if (ImGui::IsKeyPressed(ImGuiKey_R, false)) { state.rotated = !state.rotated; std::swap(state.offsetX, state.offsetY); }
             std::optional<storage::Placement> destination;
-            if (left.contains(pointer)) destination = storage::Placement{storage::Location::LeftRifle};
-            else if (right.contains(pointer)) destination = storage::Placement{storage::Location::RightRifle};
-            else if (pistol.contains(pointer)) destination = storage::Placement{storage::Location::Pistol};
-            else if (!state.miscellaneous && !state.overflow && !state.carried && board.contains(pointer)) {
+            if (!state.body && kRifleLeft.contains(pointer)) destination = storage::Placement{storage::Location::LeftRifle};
+            else if (!state.body && kRifleRight.contains(pointer)) destination = storage::Placement{storage::Location::RightRifle};
+            else if (!state.body && kBottomMount.contains(pointer)) destination = storage::Placement{storage::Location::Pistol};
+            else if (!state.overflow && board.contains(pointer)) {
                 const auto x = unsigned((pointer.x - origin.x) / cell), y = unsigned((pointer.y - origin.y) / cell);
                 if (x >= state.offsetX && y >= state.offsetY) destination = storage::Placement{storage::Location::Interior, x - state.offsetX, y - state.offsetY, state.rotated};
             }
@@ -290,8 +448,8 @@ namespace rock_backpack::ui
                 const bool legal = model.grid.fits(ghost.kind, *destination, ghost.id) == storage::Result::Ok &&
                     (destination->location == storage::Location::Interior || ghost.count == 1);
                 const auto rect = rectangle(ghost);
-                draw->AddRectFilled(rect.min, rect.max, legal ? theme::packed(theme::current().success, .25f) : theme::packed(theme::current().invalid, .3f));
-                draw->AddRect(rect.min, rect.max, legal ? accent() : theme::packed(theme::current().invalid), 1.f, 2.f, ImDrawFlags_None);
+                draw->AddRectFilled(rect.min, rect.max, legal ? theme::packed(t.success, .25f) : theme::packed(t.invalid, .3f), t.rounding * .5f);
+                draw->AddRect(rect.min, rect.max, legal ? accent() : theme::packed(t.invalid), t.rounding * .5f, 2.f);
                 if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
                     if (legal) submit(itemFor(model, dragged->id), ActionKind::Move, *destination);
                     else if (hovered && hovered->id != dragged->id && hovered->stackKey && hovered->stackKey == dragged->stackKey &&
@@ -301,77 +459,84 @@ namespace rock_backpack::ui
             }
         }
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { state.pressed = 0; state.dragging = false; }
-        draw->AddLine({20, 552}, {980, 552}, edge(), 2);
-        ImGui::SetCursorPos({24, 568});
+
+        // The selected item.
+        draw->AddLine({0, kDetailRule}, {float(kWidth), kDetailRule}, rule());
         const Item* selected = state.selectedIndex < model.items.size() ? &model.items[state.selectedIndex] : nullptr;
         const auto* selectedEntry = selected ? model.grid.find(selected->storageId) : nullptr;
-        // The selected item at a size where it can be recognised.
-        if (selected && selectedEntry) if (const auto* image = imageFor(*selected); drawable(image)) {
-            const Rect detail{{770, 562}, {980, 684}};
-            itemBackdrop(draw, detail, false);
-            itemPicture(draw, detail, *image, false, 8);
-            draw->AddRect(detail.min, detail.max, edge());
-        }
-        ImGui::PushTextWrapPos(755);
-        if (selected && selectedEntry && selectedEntry->placement.location==storage::Location::Holstered) {
-            const auto where=holster_slots::name(selected->holster);
-            ImGui::TextUnformatted(selected->name.c_str());
-            ImGui::TextDisabled("Holstered: %.*s   Weight %.2f   Not in the backpack",int(where.size()),where.data(),selected->weight);
-            ImGui::TextDisabled("Draw it from the holster to use it.");
-        } else if (selected && selectedEntry) {
-            ImGui::TextUnformatted(selected->name.c_str());
-            ImGui::TextDisabled("Quantity %u   Weight %.2f%s", selectedEntry->count, selected->weight * selectedEntry->count,
-                selectedEntry->placement.location==storage::Location::Equipped?"   In hand, not in the backpack":"");
-            ImGui::BeginDisabled(selectedEntry->busy || state.dragging);
-            const bool weapon = storage::isWeapon(selectedEntry->kind);
-            if (ImGui::Button(weapon ? (selected->equipped?"UNEQUIP":"EQUIP") : "GRAB", {94, 38})) submit(selected, selected->equipped && weapon?ActionKind::ToggleWeapon:ActionKind::Grab);
-            ImGui::SameLine(); if (ImGui::Button("DROP", {94, 38})) submit(selected, ActionKind::Drop);
-            if (selected->usable) { ImGui::SameLine(); if (ImGui::Button("USE", {94, 38})) submit(selected, ActionKind::Use); }
-            if (selectedEntry->kind == storage::Kind::Armor) { ImGui::SameLine(); if (ImGui::Button(selected->equipped?"UNEQUIP":"EQUIP", {94, 38})) submit(selected, selected->equipped?ActionKind::UnequipArmor:ActionKind::EquipArmor); }
-            if(selectedEntry->placement.location==storage::Location::Overflow) {
-                const auto destination=model.grid.firstFit(selectedEntry->kind);
-                ImGui::SameLine(); ImGui::BeginDisabled(!destination);
-                if(ImGui::Button("TO BAG",{94,38}) && destination) submit(selected,ActionKind::Move,*destination);
-                ImGui::EndDisabled();
-            }
-            if(weapon && !selected->equipped) {
-                ImGui::SameLine(); if(ImGui::Button("PLACE...",{94,38})) ImGui::OpenPopup("Place weapon");
-                if(ImGui::BeginPopup("Place weapon")) {
-                    constexpr std::array<const char*,3> names{"Left backpack mount","Right backpack mount","Backpack bottom mount"};
-                    for(unsigned i=0;i<names.size();++i) {
-                        const storage::Placement destination{storage::Location(i+1)};
-                        const bool fits=model.grid.fits(selectedEntry->kind,destination,selectedEntry->id)==storage::Result::Ok;
+        if (selectedEntry && selectedEntry->kind == storage::Kind::Misc) selectedEntry = nullptr;
+        float statusLeft = 24;
+        if (selected && selectedEntry) {
+            statusLeft = 242;
+            card(draw, kPicture, false, false, false);
+            showItem(draw, kPicture.inset(1, 1), *selected, selectedEntry->busy, false, 8);
+            fitted(draw, FontRole::Strong, 28, {{242, 580}, {980, 616}}, ink(), selected->name);
+            char meta[128];
+            const auto where = placeName(*selectedEntry, *selected);
+            std::snprintf(meta, sizeof(meta), "%.*s   Quantity %u   Weight %.2f%s", int(where.size()), where.data(), selectedEntry->count,
+                selected->weight * selectedEntry->count, selectedEntry->kind == storage::Kind::Armor && selected->equipped ? "   Worn" : "");
+            fitted(draw, FontRole::Interface, t.fontSize, {{242, 618}, {980, 644}}, muted(), meta);
+            if (selectedEntry->placement.location == storage::Location::Holstered) {
+                write(draw, FontRole::Interface, t.fontSize, {242, 664}, ink(), "Held by Virtual Holsters. Draw it from the holster to use it.");
+            } else {
+                const bool enabled = !selectedEntry->busy && !state.dragging;
+                const bool weapon = storage::isWeapon(selectedEntry->kind);
+                float x = 242;
+                const auto next = [&](const char* id, std::string_view label, bool on = true, bool primary = false) {
+                    const float width = (std::max)(104.f, measure(FontRole::Interface, t.fontSize, label).x + 32);
+                    const Rect rect{{x, 654}, {x + width, 702}};
+                    x += width + 8;
+                    return button(id, rect, label, enabled && on, primary);
+                };
+                if (next("##take", weapon ? (selected->equipped ? "Unequip" : "Equip") : "Grab", true, true))
+                    submit(selected, selected->equipped && weapon ? ActionKind::ToggleWeapon : ActionKind::Grab);
+                if (next("##drop", "Drop")) submit(selected, ActionKind::Drop);
+                if (selected->usable && next("##use", "Use")) submit(selected, ActionKind::Use);
+                if (selectedEntry->kind == storage::Kind::Armor && next("##wear", selected->equipped ? "Take off" : "Wear"))
+                    submit(selected, selected->equipped ? ActionKind::UnequipArmor : ActionKind::EquipArmor);
+                if (selectedEntry->placement.location == storage::Location::Overflow) {
+                    const auto destination = model.grid.firstFit(selectedEntry->kind);
+                    if (next("##tobag", "To bag", destination.has_value()) && destination) submit(selected, ActionKind::Move, *destination);
+                }
+                if (weapon && !selected->equipped && next("##place", "Mount...")) ImGui::OpenPopup("Place weapon");
+                if (selectedEntry->placement.location == storage::Location::Interior && storage::footprint(selectedEntry->kind).width > 1 && next("##rotate", "Rotate")) {
+                    auto destination = selectedEntry->placement; destination.rotated = !destination.rotated;
+                    submit(selected, ActionKind::Move, destination);
+                }
+                if (selectedEntry->count > 1 && selectedEntry->stackKey && next("##split", "Split...")) {
+                    state.splitQuantity = 1; ImGui::OpenPopup("Split stack");
+                }
+                if (ImGui::BeginPopup("Place weapon")) {
+                    constexpr std::array<const char*, 3> names{"Left mount", "Right mount", "Bottom mount"};
+                    for (unsigned i = 0; i < names.size(); ++i) {
+                        const storage::Placement destination{storage::Location(i + 1)};
+                        const bool fits = model.grid.fits(selectedEntry->kind, destination, selectedEntry->id) == storage::Result::Ok;
                         ImGui::BeginDisabled(!fits);
-                        if(ImGui::Selectable(names[i])) { submit(selected,ActionKind::Move,destination); ImGui::CloseCurrentPopup(); }
+                        if (ImGui::Selectable(names[i], false, 0, {220, t.targetHeight})) { submit(selected, ActionKind::Move, destination); ImGui::CloseCurrentPopup(); }
                         ImGui::EndDisabled();
                     }
                     ImGui::EndPopup();
                 }
-            }
-            if (selectedEntry->placement.location == storage::Location::Interior && storage::footprint(selectedEntry->kind).width > 1) {
-                ImGui::SameLine(); if (ImGui::Button("ROTATE", {94, 38})) {
-                    auto destination = selectedEntry->placement; destination.rotated = !destination.rotated;
-                    submit(selected, ActionKind::Move, destination);
-                }
-            }
-            if (selectedEntry->count > 1 && selectedEntry->stackKey) {
-                ImGui::SameLine(); if (ImGui::Button("SPLIT", {94, 38})) { state.splitQuantity = 1; ImGui::OpenPopup("Split stack"); }
                 if (ImGui::BeginPopup("Split stack")) {
-                    ImGui::InputInt("Quantity", &state.splitQuantity);
-                    state.splitQuantity=std::clamp(state.splitQuantity,1,int((std::min)(selectedEntry->count-1,std::uint32_t(INT_MAX))));
+                    const int most = int((std::min)(selectedEntry->count - 1, std::uint32_t(INT_MAX)));
+                    ImGui::TextUnformatted("Units to split off");
+                    ImGui::SetNextItemWidth(320);
+                    ImGui::SliderInt("##quantity", &state.splitQuantity, 1, most);
+                    state.splitQuantity = std::clamp(state.splitQuantity, 1, most);
                     const auto free = model.grid.firstFit(selectedEntry->kind);
                     ImGui::BeginDisabled(!free);
-                    if (ImGui::Button(selectedEntry->kind==storage::Kind::Misc?"Split stack":"Split into free cells") && free) { submit(selected, ActionKind::Split, *free, 0, unsigned(state.splitQuantity)); ImGui::CloseCurrentPopup(); }
+                    if (ImGui::Button("Split into free cells", {320, t.targetHeight}) && free) {
+                        submit(selected, ActionKind::Split, *free, 0, unsigned(state.splitQuantity)); ImGui::CloseCurrentPopup();
+                    }
                     ImGui::EndDisabled(); ImGui::EndPopup();
                 }
             }
-            ImGui::EndDisabled();
         } else {
-            ImGui::TextUnformatted("Release an item inside the backpack to store it.");
-            ImGui::TextDisabled("Select to inspect. Drag to organize. Rifles on the sides; pistol below.");
+            write(draw, FontRole::Strong, 26, {24, 584}, ink(), "Select an item");
+            write(draw, FontRole::Interface, t.fontSize, {24, 624}, muted(),
+                "Point at an item to inspect it and drag it to arrange the bag. Release an item inside the backpack to store it.", 950);
         }
-        ImGui::PopTextWrapPos();
-        ImGui::SetCursorPos({24, 690}); ImGui::PushTextWrapPos(975); ImGui::TextDisabled("%s", model.status.c_str()); ImGui::PopTextWrapPos();
+        fitted(draw, FontRole::Interface, t.smallFontSize, {{statusLeft, 712}, {980, 740}}, muted(.85f), model.status);
         ImGui::End(); return action;
     }
 }

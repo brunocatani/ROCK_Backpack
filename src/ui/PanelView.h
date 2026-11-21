@@ -22,9 +22,10 @@ namespace rock_backpack::ui
         ImVec2 pressPosition{};
         unsigned offsetX{}, offsetY{};
         bool dragging{}, rotated{};
-        bool miscellaneous{};
+        // The interior column shows overflow instead of the grid; the left
+        // column shows what is carried on the body instead of the mounts.
         bool overflow{};
-        bool carried{};
+        bool body{};
         Hand dragHand{Hand::None};
         int splitQuantity{1};
         // Appearances drawn this frame without a picture: what the view needs

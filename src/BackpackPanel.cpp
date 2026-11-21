@@ -225,7 +225,7 @@ namespace rock_backpack
         if (state.contextGeneration != frame.contextGeneration) return;
         auto* device = static_cast<ID3D11Device*>(frame.d3dDevice);
         RPSUI_IMGUI_BIND(frame.imgui);
-        ui::theme::Scope theme(frame.theme);
+        ui::theme::Scope theme(frame.theme, frame.fonts);
         const auto presentation = _presentation.load();
         const auto hand = !frame.pointerValid ? ui::Hand::None :
             frame.pointerHand == rpsui::api::framework::PhysicalHand::Left ? ui::Hand::Left :

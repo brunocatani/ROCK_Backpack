@@ -1,5 +1,6 @@
 #include "ui/PreviewInventory.h"
 #include "../preview/Simulation.h"
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <cstdlib>
@@ -82,7 +83,7 @@ int main(int argc, char** argv)
     list.indexItems();
     require(ui::savePreviewInventory(list,path),"large misc snapshot save failed");
     auto listReload=ui::loadPreviewInventory(path);
-    require(listReload && listReload->miscellaneous.size()==600 && listReload->grid.spatialIndices().size()==1,"misc list did not roundtrip independently of the grid");
+    require(listReload && std::count_if(listReload->grid.entries().begin(),listReload->grid.entries().end(),[](const auto& e){return e.kind==storage::Kind::Misc;})==600 && listReload->grid.spatialIndices().size()==1,"misc list did not roundtrip independently of the grid");
     preview::Simulation listSim(std::move(*listReload));
     listSim.takeSample(storage::Kind::Misc);
     require(listSim.canStash(storage::Location::Interior) && listSim.stash(storage::Location::Interior),"misc deposit must ignore a full grid");

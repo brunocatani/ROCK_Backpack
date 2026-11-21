@@ -30,6 +30,7 @@ namespace rock_backpack::ui
     {
         std::uint64_t generation{};
         bool available{}, vitalsAvailable{}, capacityKnown{};
+        bool holstersAvailable{}; // Virtual Holsters is loaded and ready
         float weight{}, capacity{}, health{}, maxHealth{};
         // Weight of what the backpack holds (interior, mounts, overflow) and of
         // the weapons carried on the body (hands, holsters), which is not in it.
@@ -38,7 +39,6 @@ namespace rock_backpack::ui
         std::vector<Item> items;
         std::array<std::vector<std::size_t>, 6> categories;
         std::vector<std::size_t> equipped;
-        std::vector<std::size_t> miscellaneous;
         std::vector<std::size_t> overflow;
         std::vector<std::size_t> carried;
         std::unordered_map<storage::ItemId,std::size_t> itemByStorageId;
@@ -50,7 +50,7 @@ namespace rock_backpack::ui
         {
             for (auto& category : categories) category.clear();
             equipped.clear();
-            miscellaneous.clear(); overflow.clear(); carried.clear(); itemByStorageId.clear();
+            overflow.clear(); carried.clear(); itemByStorageId.clear();
             packWeight = carriedWeight = 0;
             for (std::size_t i = 0; i < items.size(); ++i) {
                 const auto category = static_cast<std::size_t>(items[i].category);
@@ -58,8 +58,6 @@ namespace rock_backpack::ui
                 if (items[i].category == inventory_policy::Category::Armor && items[i].equipped) equipped.push_back(i);
                 itemByStorageId.emplace(items[i].storageId,i);
             }
-            for (const auto& entry : grid.entries()) if (entry.kind == storage::Kind::Misc)
-                if (const auto item = itemByStorageId.find(entry.id); item != itemByStorageId.end()) miscellaneous.push_back(item->second);
             for(const auto& entry:grid.entries()) if(entry.kind!=storage::Kind::Misc && entry.placement.location==storage::Location::Overflow)
                 if(const auto item=itemByStorageId.find(entry.id);item!=itemByStorageId.end()) overflow.push_back(item->second);
             for(const auto& entry:grid.entries()) if(const auto item=itemByStorageId.find(entry.id);item!=itemByStorageId.end()) {

@@ -1,6 +1,7 @@
 #include "OfflineScene.h"
 #include "ui/PreviewInventory.h"
 #include "ui/ZoneGuidance.h"
+#include "ui/Theme.h"
 #include <cfloat>
 
 namespace preview
@@ -13,7 +14,8 @@ namespace preview
         if(FAILED(device->CreateTexture2D(&desc,nullptr,&_texture)) || FAILED(device->CreateRenderTargetView(_texture.Get(),nullptr,&_target)) ||
             FAILED(device->CreateShaderResourceView(_texture.Get(),nullptr,&_image))) return false;
         auto* previous=ImGui::GetCurrentContext(); _context=ImGui::CreateContext(); ImGui::SetCurrentContext(_context);
-        ui::initializeStyle(); const bool ok=ImGui_ImplDX11_Init(device,context);
+        ui::initializeStyle(); static const Faces faces; _fonts=faces.addToCurrentContext();
+        const bool ok=ImGui_ImplDX11_Init(device,context);
         _view.presentation=1; ImGui::SetCurrentContext(previous); return ok;
     }
     std::optional<ui::Action> Surface::draw(ID3D11DeviceContext* context,Simulation& simulation,bool button,std::optional<Hit> hit,bool down,float delta,
@@ -25,10 +27,12 @@ namespace preview
         io.AddMousePosEvent(hit?hit->x*_width:-FLT_MAX,hit?hit->y*_height:-FLT_MAX);
         io.AddMouseButtonEvent(0,_gate.update(1,hand,down));
         ImGui_ImplDX11_NewFrame(); ImGui::NewFrame();
+        ui::theme::bindFonts(_fonts.data());
         std::optional<ui::Action> action;
         if(guidance) ui::drawZoneGuidance(*guidance,location);
         else if(button) { if(ui::drawInventoryButton(simulation.inventoryFullSeconds)) action=ui::Action{.kind=ui::ActionKind::Open}; }
         else action=ui::drawPanel(simulation.model,_view,{},hand,stimpak,"Desktop capture",pictures);
+        ui::theme::bindFonts(nullptr);
         ImGui::Render(); auto* target=_target.Get();
         ID3D11ShaderResourceView* empty{}; context->PSSetShaderResources(0,1,&empty);
         context->OMSetRenderTargets(1,&target,nullptr); const float clear[]{.045f,.06f,.04f,1}, transparent[]{0,0,0,0};

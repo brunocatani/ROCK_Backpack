@@ -40,7 +40,6 @@ int main()
     ui::Item key; key.storageId=6; key.category=inventory_policy::Category::Misc;
     model.items={weapon,key}; model.indexItems();
     check(model.overflow.size()==1 && model.items[model.overflow[0]].storageId==5,"overflow not accessible in UI");
-    check(model.miscellaneous.size()==1 && model.items[model.miscellaneous[0]].storageId==6,"Misc mixed with capacity overflow");
 
     for(auto kind:{Kind::LongGun,Kind::Pistol,Kind::Sniper,Kind::Heavy,Kind::Melee,Kind::Knife}) {
         Grid full(2,1); check(full.insert({1,Kind::Pistol})==Result::Ok,"full interior setup");

@@ -2,6 +2,8 @@
 #include "ui/PanelView.h"
 #include "ui/PreviewInventory.h"
 #include "ui/PullPrompt.h"
+#include "ui/Theme.h"
+#include "PreviewFonts.h"
 #include <Windows.h>
 #include <shellapi.h>
 #include <d3d11.h>
@@ -67,7 +69,7 @@ namespace
     ui::Model sampleInventory()
     {
         ui::Model model;
-        model.generation = 1; model.available = true;
+        model.generation = 1; model.available = true; model.holstersAvailable = true;
         model.vitalsAvailable = true; model.capacityKnown = true;
         model.weight = 87.5f; model.capacity = 210; model.health = 168; model.maxHealth = 200;
         model.status = "DESKTOP SIMULATION  /  Drag to arrange. R rotates while dragging. F5 resets the sample bag.";
@@ -171,7 +173,7 @@ namespace
         auto itemImagePath = ui::stimpakImagePath();
         auto inventoryPath = itemImagePath.parent_path() / "Inventory.json";
         bool editMounts=false, mirror=false, fullNotice=false, exercise=false, front=false, isometric=false, sample=false, stashPreview=false, selectionPreview=false;
-        bool inventoryView=false, miscellaneous=false, overflow=false, carried=false, exerciseMisc=false;
+        bool inventoryView=false, overflow=false, body=false;
         bool exerciseOverflow=false;
         bool pullPromptPreview=false;
         for (int i = 1; argv && i < argc; ++i) {
@@ -183,11 +185,9 @@ namespace
             else if (std::wstring_view(argv[i]) == L"--full-notice") fullNotice=true;
             else if (std::wstring_view(argv[i]) == L"--exercise") exercise=true;
             else if (std::wstring_view(argv[i]) == L"--inventory-view") inventoryView=true;
-            else if (std::wstring_view(argv[i]) == L"--misc") { inventoryView=true; miscellaneous=true; }
-            else if (std::wstring_view(argv[i]) == L"--carried") { inventoryView=true; carried=true; }
+            else if (std::wstring_view(argv[i]) == L"--body") { inventoryView=true; body=true; }
             else if (std::wstring_view(argv[i]) == L"--overflow") { inventoryView=true; overflow=true; }
             else if (std::wstring_view(argv[i]) == L"--exercise-overflow") { inventoryView=true; overflow=true; exerciseOverflow=true; }
-            else if (std::wstring_view(argv[i]) == L"--exercise-misc") { inventoryView=true; exerciseMisc=true; }
             else if (std::wstring_view(argv[i]) == L"--front") front=true;
             else if (std::wstring_view(argv[i]) == L"--isometric") isometric=true;
             else if (std::wstring_view(argv[i]) == L"--sample") sample=true;
@@ -223,6 +223,7 @@ namespace
         ComPtr<IDXGIFactory> factory;
         if (SUCCEEDED(swap->GetParent(IID_PPV_ARGS(&factory)))) factory->MakeWindowAssociation(hwnd,DXGI_MWA_NO_ALT_ENTER);
         ImGui::CreateContext(); ui::initializeStyle();
+        const preview::Faces faces; const auto fonts=faces.addToCurrentContext();
         if (!ImGui_ImplWin32_Init(hwnd) || !ImGui_ImplDX11_Init(device.Get(), context.Get())) return 3;
         preview::Simulation simulation(sample?sampleInventory():ui::loadPreviewInventory(inventoryPath).value_or(sampleInventory()));
         simulation.bagInRightHand=mirror; if(fullNotice) simulation.inventoryFullSeconds=2.2f;
@@ -235,7 +236,6 @@ namespace
             }
             simulation.changed();
         }
-        const auto initialMiscCount=model.miscellaneous.size();
         if(stashPreview) { model.items.clear(); model.grid=storage::Grid{}; simulation.changed(); simulation.takeSample(storage::Kind::LongGun); }
         wchar_t executable[32768]{}; GetModuleFileNameW(nullptr,executable,32768);
         preview::OfflineScene scene;
@@ -264,9 +264,8 @@ namespace
         };
         loadPictures();
         ui::ViewState view; view.selected = "stimpak"; view.presentation = 1;
-        view.miscellaneous=miscellaneous;
-        view.overflow=overflow; view.carried=carried;
-        if(miscellaneous || overflow || carried) view.selected.clear();
+        view.overflow=overflow; view.body=body;
+        if(overflow || body) view.selected.clear();
         if (capture.empty()) { ShowWindow(hwnd, show); UpdateWindow(hwnd); }
         bool done = false; unsigned frames{}, viewportWidth=1440, viewportHeight=900; int result = 0;
         while (!done) {
@@ -299,18 +298,13 @@ namespace
                 viewportWidth=width; viewportHeight=height;
             }
             ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame();
+            // Drags the first overflow rifle onto the left mount, reopens the
+            // overflow and drags the second into the bag's first cells.
             if(exerciseOverflow && frames>=1 && frames<=20) {
-                const bool second=frames>=10;
-                const ImVec2 point=!second?(frames<4?ImVec2{520,138}:ImVec2{65,210}):
-                    frames<13?ImVec2{520,138}:frames<16?ImVec2{430,80}:ImVec2{410,140};
+                constexpr ImVec2 row{600,186}, mount{66,300}, chip{826,119}, cell{440,170};
+                const ImVec2 point=frames<4?row:frames<10?mount:frames<14?chip:frames<16?row:cell;
                 ImGui::GetIO().AddMousePosEvent(point.x,point.y);
-                ImGui::GetIO().AddMouseButtonEvent(0,second?(frames>=11 && frames<19):(frames>=2 && frames<7));
-            }
-            if(exerciseMisc && frames>=1 && frames<=12) {
-                const unsigned phase=(frames-1)%4;
-                const ImVec2 point=frames<=4?ImVec2{480,80}:frames<=8?ImVec2{520,135}:ImVec2{65,630};
-                ImGui::GetIO().AddMousePosEvent(point.x,point.y);
-                ImGui::GetIO().AddMouseButtonEvent(0,phase==1 || phase==2);
+                ImGui::GetIO().AddMouseButtonEvent(0,(frames>=2 && frames<7) || (frames>=11 && frames<13) || (frames>=15 && frames<19));
             }
             if(exercise && frames>=5 && frames<10) {
                 const auto point=scene.buttonScreen();
@@ -353,6 +347,7 @@ namespace
                 model = ui::loadPreviewInventory(inventoryPath).value_or(sampleInventory()); view = {}; view.selected = "stimpak"; view.presentation = 1;
                 itemImage = {}; itemImage.load(device.Get(), itemImagePath, true); loadPictures();
             }
+            ui::theme::bindFonts(fonts.data());
             const auto action = sceneMode || pullPromptPreview ? std::optional<ui::Action>{} : ui::drawPanel(model, view, {}, ui::Hand::Right, &itemImage,
                 itemImage.view ? "Captured Stimpak model" : "No captured model yet", pictures);
             auto* rtv = target.Get(); context->OMSetRenderTargets(1, &rtv, nullptr);
@@ -371,13 +366,11 @@ namespace
             context->OMSetRenderTargets(1,&rtv,nullptr);
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
             if (action) simulation.apply(*action);
-            if (!capture.empty() && ++frames >= (exercise?50u:exerciseOverflow?24u:exerciseMisc?20u:4u)) {
-                const bool miscFailed=exerciseMisc && (!view.miscellaneous || !simulation.hands[0] ||
-                    simulation.hands[0]->kind!=storage::Kind::Misc || model.miscellaneous.size()+1!=initialMiscCount);
+            if (!capture.empty() && ++frames >= (exercise?50u:exerciseOverflow?24u:4u)) {
                 const bool overflowFailed=exerciseOverflow && (!model.grid.find(9001) || !model.grid.find(9002) ||
                     model.grid.find(9001)->placement.location!=storage::Location::LeftRifle ||
                     model.grid.find(9002)->placement.location!=storage::Location::Interior || model.items.size()!=2);
-                result = overflowFailed || miscFailed || (exercise && (!simulation.open || scene.mountPosition(0).x<=initialMountX ||
+                result = overflowFailed || (exercise && (!simulation.open || scene.mountPosition(0).x<=initialMountX ||
                     !simulation.model.grid.at(rock_backpack::storage::Location::LeftRifle) ||
                     scene.settings().stash.centers[1].x<=initialPlacement.stash.centers[1].x ||
                     scene.settings().stash.halves[1].x<=initialPlacement.stash.halves[1].x ||
