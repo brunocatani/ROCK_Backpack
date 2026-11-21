@@ -8,7 +8,9 @@
 namespace rock_backpack::preview_recovery
 {
     // Checked only by the existing native-dispatch service. No timers or
-    // background work; retries stop when neither output is requested.
+    // background work; retries stop when neither output is requested, and an
+    // item stops being attempted for the session after kAttempts failures.
+    inline constexpr unsigned kAttempts = 2;
     struct Retry {
         unsigned failures{};
         std::uint64_t after{};

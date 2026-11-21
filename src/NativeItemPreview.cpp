@@ -6,7 +6,7 @@
 #include "NativePreviewLighting.h"
 #include "WeaponMaterialFix.h"
 #include "PreviewRecovery.h"
-#include "ui/PreviewAlphaPass.h"
+#include "ui/PreviewCapturePass.h"
 #include <F4SE/Trampoline.h>
 #include <RPS/Runtime/HookChain.h>
 #include <cstring>
@@ -55,7 +55,7 @@ namespace rock_backpack::item_preview
             native::LightingScope lighting;
             weapon_material_fix::Preparation materials;
             bool weaponPreview{}, materialsReady{};
-            ui::PreviewAlphaPass alpha;
+            ui::PreviewCapturePass capture;
             void* renderer{};
             alignas(16) std::array<std::byte, 0x150> manager{};
             ComPtr<ID3D11DeviceContext> context;
@@ -67,6 +67,7 @@ namespace rock_backpack::item_preview
             ComPtr<ID3D11Device> uiDevice;
             Request active;
             std::vector<Cached> cache; // mailbox protects requests and completed images
+            std::vector<std::uint64_t> wanted; // mailbox; what the panel last drew without a picture
             std::shared_ptr<const std::vector<ui::ItemPicture>> pictures;
         };
         State& state() { static State value; return value; }
@@ -87,10 +88,9 @@ namespace rock_backpack::item_preview
             if (!s.materialsReady) { s.captureStage = "weapon material culling"; return; }
             s.captureStage = "forward texture copy";
             auto image = std::make_shared<ui::ItemImage>();
-            // The 2026-09-27 runtime probe found all three Stimpak shapes here,
-            // but zero pixels in the same texture at native target release.
-            // Own the pixels after lighting/alpha, before native composition.
-            if (!image->copyRenderTarget(context) || !s.readback.begin(context, *image)) {
+            // A runtime probe found the model's pixels here but none in the same
+            // texture at native target release: own them before composition.
+            if (!s.capture.capture(context, *image) || !s.readback.begin(context, *image)) {
                 s.status = Status::Failed;
                 logger::error("Item preview could not copy/read back its forward render target.");
                 return;
@@ -102,10 +102,71 @@ namespace rock_backpack::item_preview
                 s.activeEpoch, s.lightingPasses, image->width, image->height, unsigned(desc.Format), s.thread.load(), s.uiThread.load());
         }
 
+        // Thread model: pixel inspection, thumbnail building, texture upload and
+        // the desktop PNG export run on a Windows thread-pool callback, never on
+        // a game or render thread. The job owns copied pixels; it touches no
+        // engine object and no device context (texture creation goes through the
+        // free-threaded device) and publishes only through the mailbox. The
+        // dispatch thread starts the next item after the job sets the status.
+        struct ProcessJob
+        {
+            ui::ImagePixels pixels;
+            std::shared_ptr<const ui::ItemImage> image;
+            std::uint64_t epoch{}, key{};
+            unsigned passes{};
+            std::uint32_t form{};
+        };
+        void processCapture(const ProcessJob& job)
+        {
+            const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            struct ComScope { bool active; ~ComScope() { if (active) CoUninitialize(); } } comScope{SUCCEEDED(com)};
+            auto& current = state();
+            try {
+                const auto coverage = ui::inspectItemImage(job.pixels);
+                const auto thumbnail = ui::itemThumbnail(job.pixels, ui::kThumbnailSize);
+                ComPtr<ID3D11Device> device;
+                if (job.image && job.image->texture) job.image->texture->GetDevice(&device);
+                auto owned = std::make_shared<ui::ItemImage>();
+                const bool uploaded = owned->upload(device.Get(), thumbnail);
+                {
+                    std::scoped_lock lock(current.mailbox);
+                    if (current.epoch.load() != job.epoch || !current.ready.load()) return;
+                    if (!uploaded || !coverage.valid || !coverage.visiblePixels) {
+                        current.status = Status::Failed;
+                        logger::error("Item preview rejected empty capture: colorPixels={}, alphaPixels={}, lightingPasses={}, epoch={}.",
+                            coverage.colorPixels, coverage.alphaPixels, job.passes, job.epoch);
+                        return;
+                    }
+                    for (auto& cached : current.cache) if (cached.request.appearance == job.key) {
+                        cached.image = owned; cached.status = Status::Ready;
+                    }
+                    auto pictures = std::make_shared<std::vector<ui::ItemPicture>>();
+                    for (const auto& cached : current.cache) if (cached.image) pictures->push_back({cached.request.appearance, cached.image});
+                    current.pictures = std::move(pictures);
+                    if (job.form == ui::kStimpakForm) current.published = owned;
+                    current.publishedEpoch = job.epoch; current.status = Status::Ready;
+                }
+                logger::info("Item preview validated: visiblePixels={}, thumbnail={}x{}, lightingPasses={}, epoch={}.",
+                    coverage.visiblePixels, thumbnail.width, thumbnail.height, job.passes, job.epoch);
+                const auto path = job.form == ui::kStimpakForm ? ui::stimpakImagePath() :
+                    ui::stimpakImagePath().parent_path() / (std::to_string(job.key) + ".png");
+                if (ui::saveItemImage(thumbnail, path)) logger::info("Item preview exported for desktop: {} (form={:08X}, appearance={}).", path.string(), job.form, job.key);
+                else logger::warn("Item preview PNG export failed.");
+            } catch (...) {
+                if (current.epoch.load() == job.epoch) current.status = Status::Failed;
+                logger::error("Item preview validation/export failed with an exception.");
+            }
+        }
+        void CALLBACK processCallback(PTP_CALLBACK_INSTANCE, void* context)
+        {
+            const std::unique_ptr<ProcessJob> job(static_cast<ProcessJob*>(context));
+            processCapture(*job);
+        }
+
         void closeNative(State& s)
         {
             s.lighting.restore();
-            s.alpha.clearDevice();
+            s.capture.clearDevice();
             if (s.renderer) entry<void(*)(void*)>(native::disableRenderer)(s.renderer);
             if (s.itemBegun) {
                 entry<void(*)(void*)>(native::endItem)(s.manager.data());
@@ -229,7 +290,15 @@ namespace rock_backpack::item_preview
                         if(s.status==Status::Unsupported) cached.status=Status::Unsupported;
                         else if(s.status==Status::Failed) {
                             cached.status=Status::Failed; cached.retry.failed(GetTickCount64());
-                            logger::warn("Item preview retry deferred: form={:08X}, appearance={}, visual={}, image={}, delayMs={}",
+                            // A model that never loads or renders nothing fails the same
+                            // way every time, and each attempt keeps the native renderer
+                            // drawing until its timeout. One retry covers a transient
+                            // failure; after that the row keeps its name for the session.
+                            if(cached.retry.failures>=preview_recovery::kAttempts) {
+                                cached.status=Status::Unsupported;
+                                logger::warn("Item preview given up after {} failures: form={:08X}, appearance={}; the row shows its name.",
+                                    cached.retry.failures,cached.request.form,cached.request.appearance);
+                            } else logger::warn("Item preview retry deferred: form={:08X}, appearance={}, visual={}, image={}, delayMs={}",
                                 cached.request.form,cached.request.appearance,bool(cached.visual),bool(cached.image),cached.retry.after-GetTickCount64());
                         } else { cached.status=Status::Ready; cached.retry={}; }
                     }
@@ -258,11 +327,14 @@ namespace rock_backpack::item_preview
                     // Missing body/mount geometry precedes optional thumbnails.
                     // A stable inventory does not need to republish requests to
                     // recover an earlier transient failure or changed demand.
+                    // Each native model instantiation can cost a frame, so pictures
+                    // are made only for what the panel is drawing.
                     for(unsigned pass=0;pass<2 && !s.active.appearance;++pass)
                         for(auto& cached:s.cache) {
                             const bool missingScene=cached.request.scene && !cached.visual;
+                            const bool shown=s.visible.load() && std::find(s.wanted.begin(),s.wanted.end(),cached.request.appearance)!=s.wanted.end();
                             if(missingScene!=(pass==0) || cached.status==Status::Loading || cached.status==Status::Unsupported || !cached.retry.due(now) ||
-                                !preview_recovery::needed(cached.request.scene,s.visible.load(),bool(cached.visual),bool(cached.image))) continue;
+                                !preview_recovery::needed(cached.request.scene,shown,bool(cached.visual),bool(cached.image))) continue;
                             s.active=cached.request; cached.status=Status::Loading; break;
                         }
                     lock.unlock();
@@ -315,52 +387,10 @@ namespace rock_backpack::item_preview
                     logger::warn("Item preview: nonblocking PNG readback failed or expired.");
                     return;
                 }
-                if (const auto* tasks = F4SE::GetTaskInterface()) tasks->AddTask([
-                    pixels = std::move(pixels), image = std::move(s.pendingImage), epoch = s.activeEpoch, passes = s.lightingPasses,
-                    key = s.active.appearance, form = s.active.form] {
-                    const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-                    struct ComScope { bool active; ~ComScope() { if (active) CoUninitialize(); } } comScope{SUCCEEDED(com)};
-                    try {
-                        const auto coverage = ui::inspectItemImage(pixels);
-                        auto& current = state();
-                        const auto thumbnail = ui::itemThumbnail(pixels);
-                        ComPtr<ID3D11Device> device;
-                        if (image && image->texture) image->texture->GetDevice(&device);
-                        auto owned = std::make_shared<ui::ItemImage>();
-                        const bool uploaded = owned->upload(device.Get(), thumbnail);
-                        {
-                            std::scoped_lock lock(current.mailbox);
-                            if (current.epoch.load() != epoch || !current.ready.load()) {
-                                return;
-                            }
-                            if (!uploaded || !coverage.valid || !coverage.alphaPixels ||
-                                (pixels.format == DXGI_FORMAT_R11G11B10_FLOAT && !coverage.colorPixels)) {
-                                current.status = Status::Failed;
-                                logger::error("Item preview rejected empty capture: colorPixels={}, alphaPixels={}, lightingPasses={}, epoch={}.",
-                                    coverage.colorPixels, coverage.alphaPixels, passes, epoch);
-                                return;
-                            }
-                            for (auto& cached : current.cache) if (cached.request.appearance == key) {
-                                cached.image = owned; cached.status = Status::Ready;
-                            }
-                            auto pictures = std::make_shared<std::vector<ui::ItemPicture>>();
-                            for (const auto& cached : current.cache) if (cached.image) pictures->push_back({cached.request.appearance, cached.image});
-                            current.pictures = std::move(pictures);
-                            if (form == ui::kStimpakForm) current.published = owned;
-                            current.publishedEpoch = epoch; current.status = Status::Ready;
-                        }
-                        logger::info("Item preview validated: colorPixels={}, alphaPixels={}, lightingPasses={}, epoch={}.",
-                            coverage.colorPixels, coverage.alphaPixels, passes, epoch);
-                        const auto path = form == ui::kStimpakForm ? ui::stimpakImagePath() :
-                            ui::stimpakImagePath().parent_path() / (std::to_string(key) + ".png");
-                        if (ui::saveItemImage(thumbnail, path)) logger::info("Item preview exported for desktop: {} (form={:08X}, appearance={}).", path.string(), form, key);
-                        else logger::warn("Item preview PNG export failed.");
-                    } catch (...) {
-                        auto& current = state();
-                        if (current.epoch.load() == epoch) current.status = Status::Failed;
-                        logger::error("Item preview validation/export failed with an exception.");
-                    }
-                }); else { s.pendingImage.reset(); s.status = Status::Failed; }
+                auto job = std::make_unique<ProcessJob>(ProcessJob{std::move(pixels), std::move(s.pendingImage),
+                    s.activeEpoch, s.active.appearance, s.lightingPasses, s.active.form});
+                if (TrySubmitThreadpoolCallback(&processCallback, job.get(), nullptr)) (void)job.release();
+                else { s.status = Status::Failed; logger::error("Item preview could not queue capture processing."); }
             }
         }
 
@@ -426,8 +456,8 @@ namespace rock_backpack::item_preview
                     for (std::uint8_t group = 0; group != 3; ++group)
                         entry<void(*)(void*, std::uint8_t, void*, bool)>(native::shaderGroup)(accumulator, group, renderContext, false);
                     ++s.lightingPasses;
-                    if (context && s.alpha.apply(context.Get())) captureForwardImage(s, context.Get());
-                    else { s.status = Status::Failed; logger::error("Item preview forward-target alpha pass failed."); }
+                    if (context) captureForwardImage(s, context.Get());
+                    else { s.status = Status::Failed; logger::error("Item preview forward target is unavailable."); }
                 } catch (...) {
                     s.status = Status::Failed;
                     logger::error("Item preview forward pass failed with an exception.");
@@ -483,7 +513,7 @@ namespace rock_backpack::item_preview
         releaseCallee = release.callee;
         sceneUpdateCallee = sceneUpdate.callee;
         postForwardCallee = postForward.callee;
-        if (!s.alpha.compile()) { logger::error("Item preview alpha shaders could not compile."); return false; }
+        if (!s.capture.compile()) { logger::error("Item preview capture shaders could not compile."); return false; }
         // All sites and every called native entry are checked before the
         // first write. Hooks are process-lifetime; published engine APIs stay intact.
         unsigned written{};
@@ -507,7 +537,7 @@ namespace rock_backpack::item_preview
             return false;
         }
         s.installed.store(true, std::memory_order_release); s.status = Status::Waiting;
-        logger::info("Item preview installed with owned lighting/alpha and validated capture; Inventory3DFix hooks left intact (loaded={}).",
+        logger::info("Item preview installed with owned lighting and validated capture; Inventory3DFix hooks left intact (loaded={}).",
             GetModuleHandleW(L"Inventory3DFix.dll") != nullptr);
         return true;
     }
@@ -515,7 +545,7 @@ namespace rock_backpack::item_preview
     {
         auto& s = state(); s.ready.store(ready, std::memory_order_release);
         std::scoped_lock lock(s.mailbox);
-        s.cache.clear(); s.pictures.reset(); s.published.reset(); s.sceneRequested=false;
+        s.cache.clear(); s.wanted.clear(); s.pictures.reset(); s.published.reset(); s.sceneRequested=false;
         s.epoch.fetch_add(1, std::memory_order_acq_rel);
     }
     void setVisible(bool visible) noexcept { state().visible.store(visible, std::memory_order_release); }
@@ -540,6 +570,16 @@ namespace rock_backpack::item_preview
         auto pictures = std::make_shared<std::vector<ui::ItemPicture>>();
         for (const auto& cached : s.cache) if (cached.image) pictures->push_back({cached.request.appearance, cached.image});
         s.pictures = std::move(pictures);
+    }
+
+    void want(std::span<const std::uint64_t> appearances) noexcept
+    {
+        auto& s=state();
+        // The render thread never waits; a skipped frame is replaced by the next.
+        std::unique_lock lock(s.mailbox,std::try_to_lock);
+        if(!lock) return;
+        try { s.wanted.assign(appearances.begin(),appearances.end()); }
+        catch(...) { s.wanted.clear(); }
     }
 
     void publishScene(std::uint64_t appearance,std::uint32_t form,RE::NiPointer<RE::NiAVObject> visual)

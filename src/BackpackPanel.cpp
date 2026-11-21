@@ -253,6 +253,7 @@ namespace rock_backpack
             const auto preview = item_preview::snapshot(device, frame.deviceGeneration);
             action = ui::drawPanel(*model, state.view, {}, hand, nullptr, preview.status,
                 preview.pictures ? std::span<const ui::ItemPicture>(*preview.pictures) : std::span<const ui::ItemPicture>{});
+            item_preview::want(state.view.missingPictures);
         }
         // A click whose press was not armed never acts.
         if (action && !state.pressArmed) action.reset();

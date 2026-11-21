@@ -174,20 +174,6 @@ namespace rock_backpack::ui
         return true;
     }
 
-    bool ItemImage::copyRenderTarget(ID3D11DeviceContext* context)
-    {
-        if (!context || context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
-        ComPtr<ID3D11RenderTargetView> target;
-        context->OMGetRenderTargets(1, &target, nullptr);
-        if (!target) return false;
-        D3D11_RENDER_TARGET_VIEW_DESC targetDesc{}; target->GetDesc(&targetDesc);
-        if ((targetDesc.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || targetDesc.Texture2D.MipSlice != 0) &&
-            targetDesc.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2DMS) return false;
-        ComPtr<ID3D11Resource> resource; target->GetResource(&resource);
-        ComPtr<ID3D11Texture2D> source;
-        return SUCCEEDED(resource.As(&source)) && copy(context, source.Get());
-    }
-
     bool ItemImage::load(ID3D11Device* device, const std::filesystem::path& path, bool thumbnail)
     {
         if (!device) return false;

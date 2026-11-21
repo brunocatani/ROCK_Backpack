@@ -1,5 +1,5 @@
 #include "ui/ItemImage.h"
-#include "ui/PreviewAlphaPass.h"
+#include "ui/PreviewCapturePass.h"
 #include <Windows.h>
 #include <array>
 #include <cstdlib>
@@ -117,8 +117,10 @@ int main(int argc, char** argv)
     const auto bgra = read(context.Get(), loaded);
     require(bgra.bytes[0] == 0 && bgra.bytes[2] == 255 && bgra.bytes[7] == 128, "BGRA swizzle incorrect");
 
+    ui::PreviewCapturePass capture;
+    require(capture.compile(), "Preview capture shader compilation failed");
     D3D11_TEXTURE2D_DESC ms{};
-    ms.Width = ms.Height = 2; ms.MipLevels = ms.ArraySize = 1; ms.SampleDesc.Count = 4;
+    ms.Width = ms.Height = 4; ms.MipLevels = ms.ArraySize = 1; ms.SampleDesc.Count = 4;
     ms.Format = DXGI_FORMAT_R8G8B8A8_UNORM; ms.BindFlags = D3D11_BIND_RENDER_TARGET;
     source.Reset();
     require(SUCCEEDED(device->CreateTexture2D(&ms, nullptr, &source)), "MSAA texture failed");
@@ -126,19 +128,22 @@ int main(int argc, char** argv)
     require(SUCCEEDED(device->CreateRenderTargetView(source.Get(), nullptr, &target)), "MSAA target failed");
     const float red[]{ 1, 0, 0, 1 }; context->ClearRenderTargetView(target.Get(), red);
     auto* msaaTarget = target.Get(); context->OMSetRenderTargets(1, &msaaTarget, nullptr);
-    require(image.copyRenderTarget(context.Get()), "Bound MSAA target resolve failed");
+    require(capture.capture(context.Get(), image) && image.width == 2 && image.height == 2, "Bound MSAA target capture failed");
     const auto resolved = read(context.Get(), image);
     require(resolved.bytes[0] == 255 && resolved.bytes[1] == 0 && resolved.bytes[3] == 255, "MSAA content incorrect");
 
-    // Exercise the production alpha shader on a native-style opaque RGB / zero
-    // alpha image, and verify every binding the pass changes is restored.
-    ui::PreviewAlphaPass alpha;
-    require(alpha.compile(), "Preview alpha shader compilation failed");
+    // A native-style forward target: lit geometry has RGB but zero alpha, the
+    // background is zero, effect geometry may carry alpha on black. Each 2x2
+    // block becomes one owned pixel with coverage alpha; nothing else changes.
     D3D11_TEXTURE2D_DESC colorDesc{};
-    colorDesc.Width = colorDesc.Height = 2; colorDesc.MipLevels = colorDesc.ArraySize = colorDesc.SampleDesc.Count = 1;
+    colorDesc.Width = colorDesc.Height = 4; colorDesc.MipLevels = colorDesc.ArraySize = colorDesc.SampleDesc.Count = 1;
     colorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
-    const std::array<std::uint8_t, 16> nativeColors{255,0,0,0, 0,255,0,0, 0,0,0,0, 0,0,0,128};
-    D3D11_SUBRESOURCE_DATA colors{nativeColors.data(), 8, 0};
+    std::array<std::uint8_t, 64> nativeColors{};
+    const auto set = [&](unsigned x, unsigned y, std::array<std::uint8_t, 4> value) { std::memcpy(nativeColors.data() + (y * 4 + x) * 4, value.data(), 4); };
+    for (unsigned y = 0; y < 2; ++y) for (unsigned x = 0; x < 2; ++x) set(x, y, {51, 255, 0, 0}); // lit block, linear 0.2 red
+    set(2, 0, {0, 255, 0, 0});                                                                 // one lit pixel of four
+    for (unsigned y = 2; y < 4; ++y) for (unsigned x = 2; x < 4; ++x) set(x, y, {0, 0, 0, 128}); // black effect block
+    D3D11_SUBRESOURCE_DATA colors{nativeColors.data(), 16, 0};
     source.Reset(); target.Reset();
     require(SUCCEEDED(device->CreateTexture2D(&colorDesc, &colors, &source)) &&
         SUCCEEDED(device->CreateRenderTargetView(source.Get(), nullptr, &target)), "Native-style color target failed");
@@ -148,43 +153,45 @@ int main(int argc, char** argv)
     auto* previousTexture = loaded.view.Get(); context->PSSetShaderResources(0, 1, &previousTexture);
     const float previousFactors[]{.2f, .3f, .4f, .5f}; context->OMSetBlendState(nullptr, previousFactors, 0x12345678);
     context->OMSetDepthStencilState(nullptr, 7);
-    require(alpha.apply(context.Get()), "Alpha repair failed");
-    require(image.copyRenderTarget(context.Get()), "Repaired forward target capture failed");
+    require(capture.capture(context.Get(), image), "Forward target capture failed");
+    // The native target is never written by the capture.
+    ui::ItemImage untouched;
+    require(untouched.copy(context.Get(), source.Get()) && read(context.Get(), untouched).bytes ==
+        std::vector<std::uint8_t>(nativeColors.begin(), nativeColors.end()), "Capture changed the native target");
     // Match the observed native failure: the target contains the model here,
-    // then composition clears it before target release. Our owned image must
-    // survive; a copy taken at the old boundary must reproduce the empty image.
+    // then composition clears it before target release. Our owned image must survive.
     const float transparent[]{0, 0, 0, 0}; context->ClearRenderTargetView(target.Get(), transparent);
-    ui::ItemImage lateCapture;
-    require(lateCapture.copyRenderTarget(context.Get()), "Late target capture failed");
-    const auto lateCoverage = ui::inspectItemImage(read(context.Get(), lateCapture));
-    require(lateCoverage.valid && !lateCoverage.colorPixels && !lateCoverage.alphaPixels, "Late capture must reproduce the cleared native target");
-    const auto repaired = read(context.Get(), image);
-    require(repaired.bytes[0] == 255 && repaired.bytes[3] == 255 && repaired.bytes[5] == 255 && repaired.bytes[7] == 255 &&
-        repaired.bytes[11] == 0 && repaired.bytes[15] == 128, "Alpha repair must keep RGB, preserve background and retain existing black-pixel alpha");
+    const auto captured = read(context.Get(), image);
+    require(captured.width == 2 && captured.height == 2, "Capture must halve the forward target");
+    // Linear 0.2 is sRGB 0.484 (124): the owned image carries the display encoding.
+    require(captured.bytes[0] >= 123 && captured.bytes[0] <= 125 && captured.bytes[1] == 255 && captured.bytes[2] == 0 && captured.bytes[3] == 255,
+        "Lit block must be opaque and sRGB encoded");
+    require(captured.bytes[5] == 255 && captured.bytes[7] == 64, "Partly covered block must keep its colour with partial alpha");
+    require(captured.bytes[11] == 0 && captured.bytes[15] == 128 && captured.bytes[12] == 0, "Background must stay transparent; effect alpha must survive");
     D3D11_PRIMITIVE_TOPOLOGY restoredTopology;
     context->IAGetPrimitiveTopology(&restoredTopology);
-    require(restoredTopology == D3D11_PRIMITIVE_TOPOLOGY_LINELIST, "Alpha pass leaked topology");
+    require(restoredTopology == D3D11_PRIMITIVE_TOPOLOGY_LINELIST, "Capture pass leaked topology");
     D3D11_VIEWPORT restoredViewport{}; UINT viewportCount = 1;
     context->RSGetViewports(&viewportCount, &restoredViewport);
-    require(viewportCount == 1 && std::memcmp(&restoredViewport, &previousViewport, sizeof(previousViewport)) == 0, "Alpha pass leaked viewport");
+    require(viewportCount == 1 && std::memcmp(&restoredViewport, &previousViewport, sizeof(previousViewport)) == 0, "Capture pass leaked viewport");
     ComPtr<ID3D11ShaderResourceView> restoredTexture; context->PSGetShaderResources(0, 1, &restoredTexture);
-    require(restoredTexture.Get() == previousTexture, "Alpha pass leaked the source SRV");
+    require(restoredTexture.Get() == previousTexture, "Capture pass leaked the source SRV");
     ComPtr<ID3D11BlendState> restoredBlend; float factors[4]{}; UINT mask{};
     context->OMGetBlendState(&restoredBlend, factors, &mask);
-    require(!restoredBlend && mask == 0x12345678 && std::memcmp(factors, previousFactors, sizeof(factors)) == 0, "Alpha pass leaked blend state");
+    require(!restoredBlend && mask == 0x12345678 && std::memcmp(factors, previousFactors, sizeof(factors)) == 0, "Capture pass leaked blend state");
     ComPtr<ID3D11DepthStencilState> restoredDepth; UINT stencil{};
     context->OMGetDepthStencilState(&restoredDepth, &stencil);
-    require(!restoredDepth && stencil == 7, "Alpha pass leaked depth state");
+    require(!restoredDepth && stencil == 7, "Capture pass leaked depth state");
     ComPtr<ID3D11VertexShader> restoredVS; ComPtr<ID3D11PixelShader> restoredPS;
     context->VSGetShader(&restoredVS, nullptr, nullptr); context->PSGetShader(&restoredPS, nullptr, nullptr);
-    require(!restoredVS && !restoredPS, "Alpha pass leaked its shaders");
+    require(!restoredVS && !restoredPS, "Capture pass leaked its shaders");
     ComPtr<ID3D11RenderTargetView> restoredTarget; context->OMGetRenderTargets(1, &restoredTarget, nullptr);
-    require(restoredTarget.Get() == target.Get(), "Alpha pass changed native output bindings");
+    require(restoredTarget.Get() == target.Get(), "Capture pass changed native output bindings");
     context->OMSetRenderTargets(0, nullptr, nullptr);
     auto* capturedView = image.view.Get();
-    require(!image.copyRenderTarget(context.Get()) && image.view.Get() == capturedView,
+    require(!capture.capture(context.Get(), image) && image.view.Get() == capturedView,
         "Missing forward target must fail without replacing the captured image");
-    alpha.clearDevice();
+    capture.clearDevice();
     ui::ImagePixels malformed{ .width = 4097, .height = 1, .stride = 16388, .format = DXGI_FORMAT_R8G8B8A8_UNORM };
     require(!ui::saveItemImage(malformed, argv[1]), "Oversized export accepted");
     std::cout << "Forward capture survives native target clear; blank rejection, packed HDR, alpha state, PNG and MSAA tests passed.\n";

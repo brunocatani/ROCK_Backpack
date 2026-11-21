@@ -112,7 +112,7 @@ add_library(backpack_imgui_dx11 STATIC "${IMGUI_PATH}/backends/imgui_impl_dx11.c
 target_include_directories(backpack_imgui_dx11 PUBLIC "${IMGUI_PATH}/backends")
 target_link_libraries(backpack_imgui_dx11 PUBLIC backpack_imgui)
 find_package(nlohmann_json CONFIG REQUIRED)
-add_library(backpack_view STATIC src/ui/PanelView.cpp src/ui/Theme.cpp src/ui/IconAtlas.cpp src/ui/ItemImage.cpp src/ui/PreviewAlphaPass.cpp src/ui/PreviewInventory.cpp)
+add_library(backpack_view STATIC src/ui/PanelView.cpp src/ui/Theme.cpp src/ui/IconAtlas.cpp src/ui/ItemImage.cpp src/ui/PreviewCapturePass.cpp src/ui/PreviewInventory.cpp)
 target_include_directories(backpack_view PUBLIC src src/ui)
 target_link_libraries(backpack_view PUBLIC backpack_imgui windowscodecs ole32 shell32)
 target_link_libraries(backpack_view PRIVATE nlohmann_json::nlohmann_json)

@@ -38,6 +38,34 @@ namespace rock_backpack::ui
             const auto size = ImGui::CalcTextSize(text);
             draw->AddText({(rect.min.x + rect.max.x - size.x) * .5f, (rect.min.y + rect.max.y - size.y) * .5f}, color, text);
         }
+        ImU32 mixed(const rpsui::api::framework::ThemeColor& from, const rpsui::api::framework::ThemeColor& to, float amount, float alpha = 1.f)
+        {
+            return ImGui::ColorConvertFloat4ToU32({from.r + (to.r - from.r) * amount, from.g + (to.g - from.g) * amount,
+                from.b + (to.b - from.b) * amount, alpha});
+        }
+        // Item models are mostly dark metal and cloth. A neutral grey studio
+        // backdrop, lighter at the top and only lightly tinted by the theme,
+        // keeps them readable on the dark panel instead of black on black.
+        void itemBackdrop(ImDrawList* draw, Rect rect, bool busy)
+        {
+            const auto& t = theme::current();
+            if (busy) { draw->AddRectFilled(rect.min, rect.max, theme::packed(t.pending, .2f), 3.f); return; }
+            constexpr rpsui::api::framework::ThemeColor light{ .50f, .52f, .50f, 1.f }, dark{ .27f, .29f, .28f, 1.f };
+            const auto top = mixed(light, t.text, .10f), bottom = mixed(dark, t.text, .06f);
+            draw->AddRectFilledMultiColor(rect.min, rect.max, top, top, bottom, bottom);
+        }
+        // Fits the picture into rect, keeping its aspect; turn draws it rotated a quarter.
+        void itemPicture(ImDrawList* draw, Rect rect, const ItemImage& image, bool turn, float inset)
+        {
+            const auto width = float(turn ? image.height : image.width), height = float(turn ? image.width : image.height);
+            const float scale = (std::min)((rect.max.x - rect.min.x - inset * 2) / width, (rect.max.y - rect.min.y - inset * 2) / height);
+            const ImVec2 p{(rect.min.x + rect.max.x - width * scale) * .5f, (rect.min.y + rect.max.y - height * scale) * .5f};
+            const ImVec2 end{p.x + width * scale, p.y + height * scale};
+            const auto texture = reinterpret_cast<ImTextureID>(image.view.Get());
+            if (turn) draw->AddImageQuad(texture, p, {end.x, p.y}, end, {p.x, end.y}, {0, 1}, {0, 0}, {1, 0}, {1, 1});
+            else draw->AddImage(texture, p, end);
+        }
+        bool drawable(const ItemImage* image) { return image && image->view && image->width && image->height; }
     }
 
     bool drawInventoryButton(float inventoryFullSeconds)
@@ -145,9 +173,13 @@ namespace rock_backpack::ui
                 return Rect{p, {p.x + cell * size.width, p.y + cell * size.height}};
             }
         };
+        state.missingPictures.clear();
         const auto imageFor = [&](const Item& item) -> const ItemImage* {
             for (const auto& picture : pictures) if (picture.appearance == item.appearance && picture.image) return picture.image.get();
-            return item.formId == kStimpakForm ? stimpak : nullptr;
+            if (item.formId == kStimpakForm && stimpak) return stimpak;
+            if (item.appearance && std::find(state.missingPictures.begin(), state.missingPictures.end(), item.appearance) == state.missingPictures.end())
+                state.missingPictures.push_back(item.appearance);
+            return nullptr;
         };
         const auto pointer = ImGui::GetIO().MousePos;
         const storage::Entry* hovered{};
@@ -156,17 +188,11 @@ namespace rock_backpack::ui
             if ((state.miscellaneous || state.overflow || state.carried) && entry.placement.location == storage::Location::Interior) continue;
             const auto* item = itemFor(model, entry.id); if (!item) continue;
             const auto rect = rectangle(entry);
-            draw->AddRectFilled({rect.min.x + 2, rect.min.y + 2}, {rect.max.x - 2, rect.max.y - 2},
-                entry.busy ? theme::packed(theme::current().pending, .2f) : theme::packed(theme::current().surface));
             const auto* image = imageFor(*item);
-            if (image && image->view && image->width && image->height) {
+            itemBackdrop(draw, {{rect.min.x + 2, rect.min.y + 2}, {rect.max.x - 2, rect.max.y - 2}}, entry.busy);
+            if (drawable(image)) {
                 const bool turn = entry.placement.rotated || entry.placement.location == storage::Location::LeftRifle || entry.placement.location == storage::Location::RightRifle;
-                const auto width = turn ? image->height : image->width, height = turn ? image->width : image->height;
-                const float scale = (std::min)((rect.max.x - rect.min.x - 8) / width, (rect.max.y - rect.min.y - 8) / height);
-                const ImVec2 p{(rect.min.x + rect.max.x - width * scale) * .5f, (rect.min.y + rect.max.y - height * scale) * .5f};
-                const ImVec2 end{p.x + width * scale, p.y + height * scale};
-                if (turn) draw->AddImageQuad(reinterpret_cast<ImTextureID>(image->view.Get()), p, {end.x,p.y}, end, {p.x,end.y}, {0,1}, {0,0}, {1,0}, {1,1});
-                else draw->AddImage(reinterpret_cast<ImTextureID>(image->view.Get()), p, end);
+                itemPicture(draw, rect, *image, turn, 4);
             } else {
                 // Missing previews keep the actual name; never substitute an unrelated item icon.
                 draw->PushClipRect({rect.min.x + 5, rect.min.y + 4}, {rect.max.x - 5, rect.max.y - 4}, true);
@@ -203,9 +229,11 @@ namespace rock_backpack::ui
                 }
                 auto* listDraw=ImGui::GetWindowDrawList();
                 const auto* image=imageFor(item);
-                if (image && image->view && image->width && image->height) {
-                    const float scale=40.f/(std::max)(image->width,image->height);
-                    listDraw->AddImage(reinterpret_cast<ImTextureID>(image->view.Get()),p,{p.x+image->width*scale,p.y+image->height*scale});
+                if (drawable(image)) {
+                    // Wide enough for a long gun's silhouette at row height.
+                    const Rect thumb{p,{p.x+88,p.y+44}};
+                    itemBackdrop(listDraw,thumb,false);
+                    itemPicture(listDraw,thumb,*image,false,2);
                 }
                 const float endX=p.x+ImGui::GetContentRegionAvail().x;
                 float nameEnd=endX-75;
@@ -214,8 +242,8 @@ namespace rock_backpack::ui
                     nameEnd=endX-235;
                     listDraw->AddText({nameEnd+10,p.y+11},muted(),where.data(),where.data()+where.size());
                 }
-                listDraw->PushClipRect({p.x+48,p.y},{nameEnd,p.y+44},true);
-                listDraw->AddText({p.x+48,p.y+11},ink(),item.name.c_str()); listDraw->PopClipRect();
+                listDraw->PushClipRect({p.x+96,p.y},{nameEnd,p.y+44},true);
+                listDraw->AddText({p.x+96,p.y+11},ink(),item.name.c_str()); listDraw->PopClipRect();
                 char count[24]; std::snprintf(count,sizeof(count),"x%u",item.count);
                 listDraw->AddText({endX-70,p.y+11},muted(),count);
                 ImGui::PopID();
@@ -224,6 +252,13 @@ namespace rock_backpack::ui
         }
         if (hovered && !state.dragging) if (const auto* item = itemFor(model, hovered->id)) {
             ImGui::BeginTooltip(); ImGui::TextUnformatted(item->name.c_str());
+            if (const auto* image = imageFor(*item); drawable(image)) {
+                const auto p = ImGui::GetCursorScreenPos();
+                const Rect area{p, {p.x + 220, p.y + 110}};
+                auto* tip = ImGui::GetWindowDrawList();
+                itemBackdrop(tip, area, false); itemPicture(tip, area, *image, false, 6);
+                ImGui::Dummy({220, 110});
+            }
             ImGui::Text("%u  /  %.2f weight", hovered->count, item->weight * hovered->count);
             if (hovered->busy) ImGui::TextUnformatted("Transfer in progress");
             ImGui::EndTooltip();
@@ -270,6 +305,14 @@ namespace rock_backpack::ui
         ImGui::SetCursorPos({24, 568});
         const Item* selected = state.selectedIndex < model.items.size() ? &model.items[state.selectedIndex] : nullptr;
         const auto* selectedEntry = selected ? model.grid.find(selected->storageId) : nullptr;
+        // The selected item at a size where it can be recognised.
+        if (selected && selectedEntry) if (const auto* image = imageFor(*selected); drawable(image)) {
+            const Rect detail{{770, 562}, {980, 684}};
+            itemBackdrop(draw, detail, false);
+            itemPicture(draw, detail, *image, false, 8);
+            draw->AddRect(detail.min, detail.max, edge());
+        }
+        ImGui::PushTextWrapPos(755);
         if (selected && selectedEntry && selectedEntry->placement.location==storage::Location::Holstered) {
             const auto where=holster_slots::name(selected->holster);
             ImGui::TextUnformatted(selected->name.c_str());
@@ -327,6 +370,7 @@ namespace rock_backpack::ui
             ImGui::TextUnformatted("Release an item inside the backpack to store it.");
             ImGui::TextDisabled("Select to inspect. Drag to organize. Rifles on the sides; pistol below.");
         }
+        ImGui::PopTextWrapPos();
         ImGui::SetCursorPos({24, 690}); ImGui::PushTextWrapPos(975); ImGui::TextDisabled("%s", model.status.c_str()); ImGui::PopTextWrapPos();
         ImGui::End(); return action;
     }

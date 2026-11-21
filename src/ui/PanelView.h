@@ -27,6 +27,9 @@ namespace rock_backpack::ui
         bool carried{};
         Hand dragHand{Hand::None};
         int splitQuantity{1};
+        // Appearances drawn this frame without a picture: what the view needs
+        // rendered next. Rewritten by every drawPanel call.
+        std::vector<std::uint64_t> missingPictures;
     };
     std::optional<Action> drawPanel(const Model& model, ViewState& state,
         const IconTextures& icons, Hand hand, const ItemImage* stimpak = nullptr,

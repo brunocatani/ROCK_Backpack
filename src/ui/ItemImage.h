@@ -16,7 +16,6 @@ namespace rock_backpack::ui
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
         unsigned width{}, height{};
         bool copy(ID3D11DeviceContext* context, ID3D11Texture2D* source);
-        bool copyRenderTarget(ID3D11DeviceContext* context);
         bool load(ID3D11Device* device, const std::filesystem::path& path, bool thumbnail = false);
         bool upload(ID3D11Device* device, const ImagePixels& pixels);
         bool belongsTo(ID3D11Device* device) const;
@@ -38,7 +37,10 @@ namespace rock_backpack::ui
         std::uint32_t colorPixels{}, alphaPixels{}, visiblePixels{};
     };
     ImageCoverage inspectItemImage(const ImagePixels& pixels);
-    ImagePixels itemThumbnail(const ImagePixels& pixels, unsigned maximumSize = 256);
+    // Longest side of a published item picture: sharp in the panel's detail
+    // view while the per-item texture stays small.
+    inline constexpr unsigned kThumbnailSize = 384;
+    ImagePixels itemThumbnail(const ImagePixels& pixels, unsigned maximumSize = kThumbnailSize);
     // Poll only on the capture context's thread. Pending never waits for the GPU.
     enum class ReadbackResult { Pending, Ready, Failed };
     class ImageReadback

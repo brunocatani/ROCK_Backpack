@@ -23,6 +23,10 @@ namespace rock_backpack::item_preview
     // Control-task publication. Each key identifies an immutable appearance;
     // quantity and layout do not change it. At most 128 visible appearances.
     void request(std::span<const Request> items);
+    // Render thread, every panel frame: the appearances the panel drew without
+    // a picture. Pictures are rendered only for these (and display models only
+    // for scene requests), so a tab or row nobody looks at costs nothing.
+    void want(std::span<const std::uint64_t> appearances) noexcept;
     RE::NiPointer<RE::NiAVObject> scene(std::uint64_t appearance);
     // Control-task ownership, detached collisionless template from the exact
     // world item before its native transfer retires the source model.
