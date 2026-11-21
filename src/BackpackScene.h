@@ -37,10 +37,16 @@ namespace rock_backpack
         bool beginStandIn(unsigned hand, storage::ItemId item, RE::NiNode& wand, bool followsAim);
         // hidden: ROCK shows the real weapon in that hand.
         void updateStandIn(unsigned hand, const std::optional<panel_math::StoredTransform>& aimLocal, bool hidden, float elapsedSeconds);
+        // ROCK holds the real weapon. The stand-in hides but stays in the hand,
+        // so its mount keeps showing nothing until the inventory mirror no
+        // longer lists the weapon there; then endStandIn removes it.
+        void releaseStandIn(unsigned hand);
         // returnToMount: the draw failed and the weapon is on its mount again;
         // its visual eases back there from the hand.
         void endStandIn(unsigned hand, bool returnToMount);
         bool standInActive(unsigned hand) const { return hand<_standIns.size() && _standIns[hand].object; }
+        bool standInReleased(unsigned hand) const { return standInActive(hand) && _standIns[hand].released; }
+        storage::ItemId standInItem(unsigned hand) const { return standInActive(hand) ? _standIns[hand].item : storage::ItemId{}; }
         float standInSeconds(unsigned hand) const
         {
             if(!standInActive(hand)) return 0.f;
@@ -73,6 +79,7 @@ namespace rock_backpack
             weapon_transition::Ease ease;
             float scale{1.f}; // local scale under the wand at the grab
             bool followsAim{};
+            bool released{};
             std::chrono::steady_clock::time_point started{};
         };
         Model* resolveModel(const InventoryDisplayItem& item);

@@ -535,6 +535,13 @@ namespace rock_backpack
         }
         return result;
     }
+    bool BackpackStorage::onMountAfterRefresh(storage::ItemId id)
+    {
+        std::scoped_lock lock(_mutex);
+        (void)reconcileNative();
+        for(unsigned i=0;i<3;++i) if(id && mounted(storage::Location(i+1)).reference.id==id) return true;
+        return false;
+    }
     BackpackStorage::Mount BackpackStorage::mounted(storage::Location location) const
     {
         std::scoped_lock lock(_mutex);

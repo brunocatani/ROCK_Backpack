@@ -61,6 +61,10 @@ namespace rock_backpack
         void refreshWeight(std::uint32_t rightHeld, std::uint32_t leftHeld);
         RE::ObjectRefHandle pendingReference() const;
         std::array<InventoryDisplayItem, 3> mounts(std::array<storage::Kind,3>& kinds) const;
+        // Re-reads the native inventory, then reports whether `id` is still on
+        // a mount. An equip changes no count, so no inventory event marks the
+        // mirror stale: a drawn weapon would stay listed until the next probe.
+        bool onMountAfterRefresh(storage::ItemId id);
         std::vector<item_preview::Request> previews();
         std::vector<std::uint32_t> storedReferences() const;
         RE::BSEventNotifyControl ProcessEvent(const native_inventory::IdentityChange&, RE::BSTEventSource<native_inventory::IdentityChange>*) override;

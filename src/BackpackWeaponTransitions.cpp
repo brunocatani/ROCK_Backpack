@@ -174,6 +174,18 @@ namespace rock_backpack
             for (unsigned h = 0; h < feeds.size(); ++h) {
                 if (!_scene.standInActive(h)) continue;
                 const auto& feed = feeds[h];
+                // ROCK holds the weapon: the clone leaves the hand only once the
+                // mirror stops listing the weapon on its mount, so the mount
+                // never shows it again beside the real one. The re-read below
+                // normally sees the equip at once.
+                if (feed.end == StandInEnd::Release) _scene.releaseStandIn(h);
+                if (_scene.standInReleased(h)) {
+                    const bool listed = BackpackStorage::get().onMountAfterRefresh(_scene.standInItem(h));
+                    const bool expired = _scene.standInSeconds(h) > weapon_transition::kStandInLimitSeconds;
+                    if (listed && expired) logger::warn("Backpack drawn weapon in hand {} is still listed on its mount; showing it there", h);
+                    if (!listed || expired) _scene.endStandIn(h, false);
+                    continue;
+                }
                 // A draw that never reports back puts its stand-in away. The
                 // mount takes it back only if the weapon is listed there again.
                 if (feed.end != StandInEnd::None || _scene.standInSeconds(h) > weapon_transition::kStandInLimitSeconds) {

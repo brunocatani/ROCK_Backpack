@@ -185,7 +185,7 @@ namespace rock_backpack
             updateDown(*object);
             auto& standIn = _standIns[hand];
             standIn = {object, RE::NiPointer<RE::NiNode>(&wand), item, model->item.form, storage::Location(i + 1), {}, local->scale, followsAim,
-                std::chrono::steady_clock::now()};
+                false, std::chrono::steady_clock::now()};
             if (followsAim) standIn.ease.start(*local, weapon_transition::kDrawSeconds);
             _mounted[i].reset(); _mountEases[i] = {};
             return true;
@@ -208,6 +208,13 @@ namespace rock_backpack
             setLocal(*object, standIn.ease.advance(target, elapsedSeconds));
             updateDown(*object);
         }
+    }
+    void BackpackScene::releaseStandIn(unsigned hand)
+    {
+        if (!standInActive(hand)) return;
+        auto& standIn = _standIns[hand];
+        standIn.released = true;
+        setHidden(*standIn.object, true);
     }
     void BackpackScene::endStandIn(unsigned hand, bool returnToMount)
     {
