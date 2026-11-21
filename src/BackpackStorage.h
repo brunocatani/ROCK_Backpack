@@ -58,7 +58,8 @@ namespace rock_backpack
         bool needsRecovery() const;
         std::uint32_t reference(storage::ItemId id) const;
         std::uint32_t displayContainer() const;
-        void refreshWeight(std::uint32_t rightHeld, std::uint32_t leftHeld);
+        // mirrorInUse: the bag is out, so its panel, mounts or zones show the mirror.
+        void refreshWeight(std::uint32_t rightHeld, std::uint32_t leftHeld, bool mirrorInUse);
         RE::ObjectRefHandle pendingReference() const;
         std::array<InventoryDisplayItem, 3> mounts(std::array<storage::Kind,3>& kinds) const;
         // Re-reads the native inventory, then reports whether `id` is still on
@@ -125,7 +126,6 @@ namespace rock_backpack
         std::atomic_bool _nativeAccess{};
         std::atomic_bool _nativeDirty{true};
         bool _mirrorEventsRegistered{},_legacyImported{},_layoutDirty{};
-        std::chrono::steady_clock::time_point _nextNativeProbe{};
         mutable std::recursive_mutex _mutex;
         std::array<Bag, kBags> _bags;
         std::array<std::atomic_uint64_t, kBags> _identities{};

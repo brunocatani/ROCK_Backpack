@@ -2,6 +2,7 @@
 #include "BackpackRuntime.h"
 #include "BackpackInteractionPolicy.h"
 #include "BackpackDropPolicy.h"
+#include "PerfTrace.h"
 #include <charconv>
 #include "f4vr/PlayerNodes.h"
 
@@ -86,6 +87,7 @@ namespace rock_backpack
     }
     void BackpackRuntime::processStorageFrame(const RockFrame& frame) noexcept
     {
+        BACKPACK_PERF(StorageFrame);
         try {
             if (!_rock.storage || !_rock.input || !_rock.grab) return;
             const auto owner = _rock.client.owner();
@@ -195,6 +197,7 @@ namespace rock_backpack
                         _nextInteractionDiagnostic=frame.sample.frameIndex+180;
                         logger::warn("ROCK shoulder stash suppression refused, status={}",unsigned(routingStatus));
                     }
+                    BACKPACK_PERF(Displays);
                     for(unsigned i=0;i<collisionDisplays.size();++i) {
                         const auto& binding=collisionDisplays[i];
                         const auto& item=binding.item;
@@ -247,6 +250,21 @@ namespace rock_backpack
             if (_bagClaim && (!active || _claimedBag != bagId)) {
                 (void)_rock.storage->release(owner,_bagClaim); _bagClaim=0; _claimedBag=0;
             }
+            // A bag that is not out gives the hands nothing to do. One full pass
+            // releases this owner's hand state; later frames skip the hands
+            // until the bag is out or a gesture holds state again.
+            const bool handsQuiescent = !active &&
+                std::none_of(_zoneGestures.begin(), _zoneGestures.end(), [](const auto& g) { return g.releasing || g.queued || g.lease || g.reference || g.equipped; }) &&
+                std::none_of(_visiblePulls.begin(), _visiblePulls.end(), [](const auto& p) { return p.gesture.latched || p.touchOwned || p.visualOwned; });
+            if (handsQuiescent && _storageHandsIdle) {
+                for (unsigned h = 0; h < 2; ++h) if (const auto delivery = _deliveries[h].exchange(0)) _deliveryGestures[h].delivered(delivery);
+                // Button edges restart after the idle period: a press is never
+                // inferred from a level sampled before it.
+                for (auto& gesture : _zoneGestures) gesture.valid = false;
+                for (auto& pull : _visiblePulls) pull.gesture = {};
+                return;
+            }
+            _storageHandsIdle = handsQuiescent;
             ZoneHint hint; hint.frame = frame.sample.frameIndex;
             if (model) for (unsigned slot=1;slot<=3;++slot) if (model->grid.at(storage::Location(slot)))
                 hint.guidance.blocked |= 1u << slot;
@@ -286,7 +304,9 @@ namespace rock_backpack
                     !_weaponDrawBusy.load() && !gesture.releasing && !gesture.queued;
                 // A mounted weapon is drawn only by gripping it on the backpack
                 // and pulling it off (an authored pull).
-                if(processVisibleWeaponPull(frame,h,pullAvailable,down,model.get(),collisionDisplays).ownsInput) continue;
+                bool pullOwnsInput{};
+                { BACKPACK_PERF(VisiblePull); pullOwnsInput=processVisibleWeaponPull(frame,h,pullAvailable,down,model.get(),collisionDisplays).ownsInput; }
+                if(pullOwnsInput) continue;
                 if (const auto delivery = _deliveries[h].exchange(0)) _deliveryGestures[h].delivered(delivery);
                 const auto currentHeld = h ? frame.leftHeldFormId : frame.rightHeldFormId;
                 const bool depositGesture = _deliveryGestures[h].permits(currentHeld,available,down,pressed);
@@ -523,7 +543,8 @@ namespace rock_backpack
         if (_rock.client.core() && _rock.client.owner() &&
             _rock.client.core()->getSnapshot(_rock.client.owner(), &weightSnapshot) == api::Status::Ok) {
             const auto weightFrame = _rock.sample(weightSnapshot);
-            storage.refreshWeight(weightFrame.rightHolding ? weightFrame.rightHeldFormId : 0, weightFrame.leftHolding ? weightFrame.leftHeldFormId : 0);
+            storage.refreshWeight(weightFrame.rightHolding ? weightFrame.rightHeldFormId : 0, weightFrame.leftHolding ? weightFrame.leftHeldFormId : 0,
+                !_backpackOnBack.load());
         }
         if (storage.pending() && !_retrievalBusy.load()) {
             api::core::Snapshot core;

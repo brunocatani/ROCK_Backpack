@@ -72,6 +72,17 @@ namespace rock_backpack::native_inventory
         if (extra && ready()) function<void(*)(RE::ExtraDataList*, std::uint16_t*, std::uint32_t*)>(0x98830)(extra, &value.index, &value.base);
         return value;
     }
+    bool holdsIdentity(RE::TESObjectREFR& owner, std::uint32_t baseForm, Identity id)
+    {
+        if (!id || !baseForm || !owner.inventoryList || !ready()) return false;
+        const RE::BSAutoReadLock lock{ owner.inventoryList->rwLock };
+        for (const auto& entry : owner.inventoryList->data) {
+            if (!entry.object || entry.object->formID != baseForm) continue;
+            for (auto* stack = entry.stackData.get(); stack; stack = stack->nextStack.get())
+                if (identity(stack->extra.get()) == id) return true;
+        }
+        return false;
+    }
     Identity ensureIdentity(RE::TESObjectREFR& reference)
     {
         auto value = identity(reference.extraList.get());

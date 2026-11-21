@@ -6,6 +6,7 @@
 #include "BackpackWeight.h"
 #include "ui/PreviewInventory.h"
 #include "BackpackItemService.h"
+#include "PerfTrace.h"
 
 #include "vrcf/VRControllersManager.h"
 #include <Windows.h>
@@ -34,7 +35,7 @@ namespace rock_backpack
         constexpr auto kVisibleUpdateInterval = std::chrono::milliseconds(11);
         constexpr auto kAnchorScanInterval = std::chrono::milliseconds(250);
         constexpr auto kConfigPollInterval = std::chrono::milliseconds(250);
-        constexpr auto kInventoryRefreshInterval = std::chrono::milliseconds(100);
+        constexpr auto kStoredReferenceRestoreInterval = std::chrono::milliseconds(100);
         // Vitals move smoothly rather than in discrete events, so they are
         // sampled less often than the row model and only published on a change
         // the reader could actually see.
@@ -539,7 +540,7 @@ namespace rock_backpack
                     pull.prompt.action=prompt==Prompt::Pull?ui::PullPrompt::Action::PullBag:
                         prompt==Prompt::Grip?ui::PullPrompt::Action::GripBag:ui::PullPrompt::Action::RearmBag;
                     if(previous==retrieval_policy::Phase::ReadyOutside && _retrievalState[h].phase==retrieval_policy::Phase::InsideNeutral)
-                        _entryCueHands.fetch_or(2u);
+                        { _entryCueHands.fetch_or(2u); scheduleFrameTask(); }
                 }
                 if (outcome == retrieval_policy::Outcome::PullCommitted && !_retrievalRequest.pending) {
                     bool expected = false;
@@ -557,6 +558,7 @@ namespace rock_backpack
             }
         }
         { std::unique_lock lock(_storageMailbox,std::try_to_lock); if(lock) _pullHint=pull; }
+        if (!_pullPromptVisible.exchange(pull.visible) && pull.visible) { _realtimeUpdatesRequested = true; scheduleFrameTask(); }
     }
 
     void BackpackRuntime::serviceBackpackOwnership(const bool hasLooseWorldInstance) noexcept
@@ -897,6 +899,7 @@ namespace rock_backpack
     {
         // Registration and command admission share ROCK's owner callback. The
         // resolved base form is immutable after game-data-ready publication.
+        BACKPACK_PERF(RockFrame);
         if (!_gameDataReady.load(std::memory_order_acquire) ||
             !_rock.ensureBackpackPoses(_backpackBaseFormId)) return;
         if (!_grabWakeRegistered && _rock.grab && _rock.grab->setEventCallback) {
@@ -908,9 +911,23 @@ namespace rock_backpack
         }
         if (_rock.grab && _grabDispatch.pump(*_rock.grab, _rock.client.owner(), GetCurrentThreadId(), _rock.storage ? _rock.storage->draw : nullptr))
             scheduleFrameTask();
+        if (_rock.weapon) {
+            rock::api::weapon::WeaponState secondary{};
+            const auto second = _rock.weapon->getWeaponState(_rock.client.owner(), 1, &secondary) == rock::api::Status::Ok ? secondary.weaponFormId : 0;
+            const std::array<std::uint32_t, 2> weapons{snapshot.equippedWeapon, second};
+            if (std::exchange(_observedWeapons, weapons) != weapons) BackpackStorage::get().invalidateNative();
+        }
         processBackpackRetrievalFrame(snapshot);
         processStorageFrame(snapshot);
         protectBackpackInput(snapshot);
+    }
+
+    bool BackpackRuntime::needsRealtimeUpdates() const noexcept
+    {
+        // A bag on the back shows nothing until the shoulder pull prompt
+        // appears; the ROCK callback wakes the task for every request it queues.
+        return _retrievalBusy.load() || _weaponDrawBusy.load() || _pullPromptVisible.load() ||
+            (_activeBagForm.load() && !_backpackOnBack.load()) || _scene.standInActive(0) || _scene.standInActive(1);
     }
 
     void ROCK_CALL BackpackRuntime::onRockGrabEvent(const rock::api::grab::Event* event, void* data) noexcept
@@ -1088,7 +1105,7 @@ namespace rock_backpack
 
     void BackpackRuntime::resetInventoryModel(const char* status) noexcept
     {
-        _nextInventoryRefresh = {}; _vitals = {}; _vitalsInitialized = false; _nextVitalsRefresh = {};
+        _nextStoredReferenceRestore = {}; _vitals = {}; _vitalsInitialized = false; _nextVitalsRefresh = {};
         _inventoryGeneration = BackpackStorage::get().generation();
         _inventoryStatus = status ? status : "Backpack ready";
         _inventoryModelDirty = true;
@@ -1096,6 +1113,7 @@ namespace rock_backpack
 
     void BackpackRuntime::sendInventoryModel() noexcept
     {
+        BACKPACK_PERF(InventoryModel);
         try {
             auto& storage = BackpackStorage::get();
             auto model = storage.model(_inventoryStatus);
@@ -1149,14 +1167,17 @@ namespace rock_backpack
     {
         if (!_activeBagForm.load()) return;
         const auto now = std::chrono::steady_clock::now();
-        if (force || _inventoryModelDirty.load() || _inventoryGeneration != BackpackStorage::get().generation() || now >= _nextInventoryRefresh) {
-            _nextInventoryRefresh = now + kInventoryRefreshInterval;
+        // Stored weapon references can finish loading after the bag is selected.
+        if (force || now >= _nextStoredReferenceRestore) {
+            _nextStoredReferenceRestore = now + kStoredReferenceRestoreInterval;
             rock::api::core::Snapshot frame;
             if(_rock.client.core() && _rock.client.core()->getSnapshot(_rock.client.owner(),&frame)==rock::api::Status::Ok &&
                 _sessionActive.load() && frame.providerReady && !frame.menuBlocking && !frame.configBlocking)
                 BackpackStorage::get().restoreStoredReferences();
-            sendInventoryModel();
         }
+        // Everything the model shows advances the storage generation or marks
+        // the model dirty, so an unchanged inventory is never rebuilt.
+        if (force || _inventoryModelDirty.load() || _inventoryGeneration != BackpackStorage::get().generation()) sendInventoryModel();
     }
 
     void BackpackRuntime::completeItemAction(
@@ -1165,8 +1186,6 @@ namespace rock_backpack
     {
         _inventoryStatus = status;
         _inventoryModelDirty.store(true, std::memory_order_release);
-        _nextInventoryRefresh =
-            std::chrono::steady_clock::now() + kInventoryRefreshInterval;
         sendInventoryModel();
         // Weight moved, so republish vitals without waiting for the next tick.
         refreshVitals(true);
@@ -1226,6 +1245,8 @@ namespace rock_backpack
 
     void BackpackRuntime::onFrame() noexcept try
     {
+        perf_trace::summary();
+        BACKPACK_PERF(OnFrame);
         std::scoped_lock control(_controlMutex);
         if (!_gameDataReady.load(std::memory_order_acquire)) {
             return;
@@ -1257,7 +1278,7 @@ namespace rock_backpack
         }
 
         serviceBackpackRetrievalTransaction();
-        serviceStorageRequests();
+        { BACKPACK_PERF(StorageRequests); serviceStorageRequests(); }
         serviceStandIns(elapsedSeconds);
         serviceBackpackReturn();
         serviceHaptics();
@@ -1270,7 +1291,7 @@ namespace rock_backpack
                 _nextAnchorScan ==
                     std::chrono::steady_clock::time_point{} ||
                 now >= _nextAnchorScan)) {
-            rebuildCurrentCellAnchors();
+            { BACKPACK_PERF(CellScan); rebuildCurrentCellAnchors(); }
             _nextAnchorScan = now + kAnchorScanInterval;
         }
 
@@ -1282,9 +1303,10 @@ namespace rock_backpack
         serviceBackpackOwnership(hasLooseWorldInstance);
         servicePullPrompt();
 
-        const auto retrievalNeedsRealtime = [this] {
-            return _retrievalBusy.load(std::memory_order_acquire) || _activeBagForm.load() != 0;
-        };
+        const auto retrievalNeedsRealtime = [this] { return needsRealtimeUpdates(); };
+        auto* ui = RE::UI::GetSingleton();
+        const bool menuOpen = !ui || ui->menuMode != 0 || ui->itemMenuMode.load_unchecked() != 0;
+        if (std::exchange(_menuWasOpen, menuOpen) && !menuOpen) BackpackStorage::get().invalidateNative();
         if (!settings.panelEnabled) {
             _realtimeUpdatesRequested.store(
                 retrievalNeedsRealtime(),
@@ -1293,8 +1315,7 @@ namespace rock_backpack
             return;
         }
 
-        auto* ui = RE::UI::GetSingleton();
-        if (!ui || ui->menuMode != 0 || ui->itemMenuMode.load_unchecked() != 0) {
+        if (menuOpen) {
             _realtimeUpdatesRequested.store(
                 retrievalNeedsRealtime(),
                 std::memory_order_release);
@@ -1406,7 +1427,7 @@ namespace rock_backpack
         refreshInventoryModel(priorBag != backpack->formID);
         std::array<storage::Kind,3> mountKinds{};
         const auto mounts = BackpackStorage::get().mounts(mountKinds);
-        _scene.update(*backpack, mounts, settings.mounts,mountKinds,elapsedSeconds);
+        { BACKPACK_PERF(SceneUpdate); _scene.update(*backpack, mounts, settings.mounts,mountKinds,elapsedSeconds); }
         publishCollisionDisplays();
         const auto displayContainer=BackpackStorage::get().displayContainer();
         {

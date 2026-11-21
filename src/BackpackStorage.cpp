@@ -4,6 +4,7 @@
 #include "BackpackWeight.h"
 #include "BackpackItemService.h"
 #include "BackpackScene.h"
+#include "PerfTrace.h"
 #include <algorithm>
 #include <cstring>
 #include <charconv>
@@ -83,19 +84,24 @@ namespace rock_backpack
         std::scoped_lock lock(_mutex); const auto ref = backpack().get();
         return ref && (ref->IsDisabled() || native::park(*ref));
     }
-    void BackpackStorage::refreshWeight(std::uint32_t rightHeld, std::uint32_t leftHeld)
+    void BackpackStorage::refreshWeight(std::uint32_t rightHeld, std::uint32_t leftHeld, bool mirrorInUse)
     {
+        BACKPACK_PERF(RefreshWeight);
         std::scoped_lock lock(_mutex);
         const auto now = std::chrono::steady_clock::now();
         if (now < _nextWeightUpdate) return;
         _nextWeightUpdate = now + std::chrono::milliseconds(250);
         (void)importLegacy();
-        if(_nativeDirty.exchange(false) || _layoutDirty || _nativeStow || now>=_nextNativeProbe) {
-            _nextNativeProbe=now+std::chrono::seconds(1);
+        // A full capture walks and describes every stack, so it runs only when
+        // an event marked the mirror stale and something shows it, or before
+        // its first publication (the Pip-Boy mask reads readiness). Callers
+        // that mutate inventory reconcile for themselves.
+        if(_layoutDirty || _nativeStow || ((mirrorInUse || !_nativeReady) && _nativeDirty.load())) {
+            _nativeDirty=false;
             (void)reconcileNative();
         }
         finishNativeStow();
-        const auto& inventory = _nativeSnapshot;
+        auto* player = RE::PlayerCharacter::GetSingleton();
         float weight{};
         bool shellCounted{};
         for (unsigned i = 0; i < kBags; ++i) {
@@ -103,9 +109,7 @@ namespace rock_backpack
             const auto& bag = _bags[i];
             const bool held = bag.reference && (bag.reference == rightHeld || bag.reference == leftHeld);
             const bool owned = bag.reference && bag.reference == _backpackReference;
-            const bool carried = std::any_of(inventory.rows.begin(), inventory.rows.end(), [uid](const auto& item) {
-                return key({item.uniqueBase, item.uniqueIndex}) == uid;
-            });
+            const bool carried = player && native::holdsIdentity(*player, _backpackBase, identity(uid));
             if (!owned && !held && !carried) continue;
             if (const auto backing = container(_bags[i])) weight += backpack_weight::container(*backing);
             for (const auto& record : bag.records) if (record.reference) {
@@ -224,7 +228,7 @@ namespace rock_backpack
     void BackpackStorage::beforeLoad()
     {
         std::scoped_lock lock(_mutex); _nativeAccess=false; _active = kBags;
-        _nativeReady=false; _nativeSnapshot={}; _nativeRowsById.clear(); _nativeStow.reset(); _nativeStowResult.reset(); _nativeDirty=true; _nextNativeProbe={};
+        _nativeReady=false; _nativeSnapshot={}; _nativeRowsById.clear(); _nativeStow.reset(); _nativeStowResult.reset(); _nativeDirty=true;
         for(auto& record:_native.records) { record.observed.stackWitness=0; record.observed.instanceWitness=0; }
         backpack_weight::publish(0); _nextWeightUpdate = {};
         for (auto& bag : _bags) {
@@ -591,7 +595,7 @@ namespace rock_backpack
         auto& self = get(); std::scoped_lock lock(self._mutex);
         for (auto& id : self._identities) id = 0;
         for (auto& bag : self._bags) bag = {};
-        self._nativeAccess=false; self._nativeRowsById.clear(); self._legacyImported=false; self._layoutDirty=false; self._nativeDirty=true; self._nextNativeProbe={}; self._nativeStow.reset(); self._nativeStowResult.reset(); self._native=inventory_mirror::Ledger(); self._nativeSnapshot={}; self._nativeReady=false; self._nativePendingForm=0;
+        self._nativeAccess=false; self._nativeRowsById.clear(); self._legacyImported=false; self._layoutDirty=false; self._nativeDirty=true; self._nativeStow.reset(); self._nativeStowResult.reset(); self._native=inventory_mirror::Ledger(); self._nativeSnapshot={}; self._nativeReady=false; self._nativePendingForm=0;
         self._pending = {}; self._active = kBags; self._nextId = 1; ++self._generation;
         self._backpackReference = self._backpackBase = 0; self._backpackLease.reset(); self._managedRecordPresent = false;
         self._loadedPending = false; self._nextWeightUpdate = {}; backpack_weight::publish(0);

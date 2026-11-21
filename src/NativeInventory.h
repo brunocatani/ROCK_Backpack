@@ -23,6 +23,9 @@ namespace rock_backpack::native_inventory
     bool ready();
     Identity identity(RE::ExtraDataList* extra);
     Identity ensureIdentity(RE::TESObjectREFR& reference);
+    // Whether owner's inventory holds a unit of baseForm with this identity.
+    // Reads only that form's stacks, not the whole inventory.
+    bool holdsIdentity(RE::TESObjectREFR& owner, std::uint32_t baseForm, Identity id);
     // Pin exactly one unequipped weapon unit for a physical slot. Ordinary
     // inventory stacks must never receive synthetic IDs just for UI tracking.
     Identity pinWeapon(RE::TESObjectREFR& container,const player_inventory::Row& row);

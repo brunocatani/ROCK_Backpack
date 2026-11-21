@@ -122,7 +122,10 @@ namespace rock_backpack
     void BackpackPanel::hide() noexcept
     {
         if (_kind == Kind::Inventory) item_preview::setVisible(false);
-        if (_open.exchange(false, std::memory_order_acq_rel)) ++_presentation;
+        // Only a panel this owner presented needs a close; the hidden state is
+        // the default after registration and after a rejected presentation.
+        if (!_open.exchange(false, std::memory_order_acq_rel)) return;
+        ++_presentation;
         if (_api && _panel) {
             rpsui::api::framework::PanelPresentation next;
             next.sequence = ++_sequence;

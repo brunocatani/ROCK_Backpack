@@ -215,6 +215,15 @@ namespace rock_backpack
         RetrievalTransaction _retrievalTransaction{};
         bool _grabWakeRegistered{}; // ROCK owner thread only
         rock::api::Status _grabWakeStatus{ rock::api::Status::Ok };
+        // ROCK owner thread only: the weapon in each slot last frame. An equip
+        // changes no inventory count, so a change here marks the mirror stale.
+        std::array<std::uint32_t, 2> _observedWeapons{};
+        // Control task only: a closing menu (Pip-Boy, workbench, barter) can
+        // equip, rename or modify items without changing a count.
+        bool _menuWasOpen{};
+        // The shoulder pull prompt is shown; the control task presents it each frame.
+        std::atomic_bool _pullPromptVisible{};
+        [[nodiscard]] bool needsRealtimeUpdates() const noexcept;
 
         // The scheduler thread never touches engine or UI state. It only enqueues
         // one coalesced F4SE task. F4SE may execute those tasks on worker
@@ -314,6 +323,7 @@ namespace rock_backpack
         std::shared_ptr<const ui::Model> _spatialModel;
         std::vector<std::uint32_t> _storedReferences;
         std::array<ZoneGesture, 2> _zoneGestures{}; // owner thread only
+        bool _storageHandsIdle{}; // owner thread only: hand state released while no bag is out
         std::array<std::atomic_uint32_t,2> _deliveries{};
         std::array<storage::DeliveryGesture,2> _deliveryGestures{};
         std::uint64_t _bagClaim{};
@@ -368,7 +378,7 @@ namespace rock_backpack
         std::uint64_t _exportedInventoryGeneration{};
         std::string _inventoryStatus{ "Inventory link starting" };
         std::atomic_bool _inventoryModelDirty{ true };
-        std::chrono::steady_clock::time_point _nextInventoryRefresh{};
+        std::chrono::steady_clock::time_point _nextStoredReferenceRestore{};
 
         // Sample drifting vitals separately from inventory enumeration.
         player_inventory::Vitals _vitals{};

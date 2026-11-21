@@ -2,6 +2,7 @@
 #include "BackpackStorage.h"
 #include "NativeInventoryAdmission.h"
 #include <RE/Bethesda/BGSInventoryInterface.h>
+#include "PerfTrace.h"
 
 namespace rock_backpack
 {
@@ -97,7 +98,8 @@ namespace rock_backpack
     }
     bool BackpackStorage::reconcileNative(storage::ItemId debit)
     {
-        auto snapshot=player_inventory::capture();
+        BACKPACK_PERF(Reconcile);
+        auto snapshot=[]{ BACKPACK_PERF(Capture); return player_inventory::capture(); }();
         if(!snapshot.available) { _nativeReady=false; return false; }
         if(_native.grid.reservation()) {
             bool stillEquipped{};
