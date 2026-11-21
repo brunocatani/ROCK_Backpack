@@ -6,6 +6,7 @@
 #include "BackpackWeight.h"
 #include "NativeInventoryAdmission.h"
 #include "NativePipboyInventory.h"
+#include "VirtualHolsters.h"
 
 #include <ShlObj.h>
 
@@ -72,6 +73,7 @@ namespace
         auto& runtime = rock_backpack::BackpackRuntime::get();
         switch (message->type) {
         case F4SE::MessagingInterface::kGameDataReady:
+            rock_backpack::virtual_holsters::connect();
             runtime.onGameDataReady();
             break;
         case F4SE::MessagingInterface::kPreLoadGame:

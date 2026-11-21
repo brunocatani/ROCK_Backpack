@@ -102,6 +102,7 @@ namespace rock_backpack
         RE::NiPointer<RE::TESObjectREFR> weaponReference(const Record&) const;
         bool reconcileNative(storage::ItemId debit=0);
         player_inventory::Row nativeRow(storage::ItemId) const;
+        bool holstered(storage::ItemId) const;
         bool importLegacy();
         InventoryDisplayItem displayItem(storage::ItemId) const;
         struct Mount { InventoryDisplayItem reference; storage::Kind kind{storage::Kind::Misc}; };

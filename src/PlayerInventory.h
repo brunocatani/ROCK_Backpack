@@ -52,6 +52,8 @@ namespace rock_backpack::player_inventory
         // natively so the view never infers it from the category.
         bool usable{ false };
         bool equipped{ false };
+        // Virtual Holsters slot (1..7) holding one unit of this row; 0 = none.
+        std::uint8_t holster{ 0 };
 
         // Native-only identity witnesses. These values are compared after a
         // fresh locked read and never cross the render boundary.

@@ -1,5 +1,6 @@
 #include "PanelView.h"
 #include "Theme.h"
+#include "HolsterSlots.h"
 #include <RPS_UI_Framework/ThemeStyle.h>
 #include <algorithm>
 #include <climits>
@@ -89,25 +90,33 @@ namespace rock_backpack::ui
         ImGui::Begin("Backpack", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         auto* draw = ImGui::GetWindowDrawList();
         draw->AddText({24, 18}, accent(), "MILITARY BACKPACK");
+        {
+            // Hands and holsters are on the body, not in the pack: their
+            // weight is shown apart and never added to the pack's load.
+            char load[96]; std::snprintf(load,sizeof(load),"PACK %.1f   HANDS & HOLSTERS %.1f",model.packWeight,model.carriedWeight);
+            draw->AddText({850-ImGui::CalcTextSize(load).x,18},muted(),load);
+        }
         ImGui::SetCursorPos({865, 12}); if (ImGui::Button("CLOSE", {110, 34})) submit(nullptr, ActionKind::Close);
         draw->AddLine({20, 54}, {980, 54}, edge(), 2);
         draw->AddText({24, 68}, ink(), "EXTERIOR MOUNTS");
         ImGui::SetCursorPos({380,64});
         const auto switchView=[&](bool miscellaneous) {
-            state.miscellaneous=miscellaneous; state.overflow=false; state.heldWeapons=false; state.pressed=0; state.dragging=false;
+            state.miscellaneous=miscellaneous; state.overflow=false; state.carried=false; state.pressed=0; state.dragging=false;
             state.selected.clear(); state.selectedIndex=model.items.size();
         };
-        if (ImGui::Button("GRID",{100,34})) switchView(false);
+        // Tabs size to their labels so the row fits the panel at any count.
+        const auto tab=[](const char* text){ return ImGui::Button(text,{ImGui::CalcTextSize(text).x+24,34}); };
+        if (tab("GRID")) switchView(false);
         if(state.dragging && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
-            state.miscellaneous=state.overflow=state.heldWeapons=false;
+            state.miscellaneous=state.overflow=state.carried=false;
         }
         ImGui::SameLine();
         char label[64]; std::snprintf(label,sizeof(label),"MISC (%zu)",model.miscellaneous.size());
-        if (ImGui::Button(label,{140,34})) switchView(true);
+        if (tab(label)) switchView(true);
         ImGui::SameLine(); std::snprintf(label,sizeof(label),"OVERFLOW (%zu)",model.overflow.size());
-        if(ImGui::Button(label,{170,34})) { switchView(false); state.overflow=true; }
-        ImGui::SameLine(); std::snprintf(label,sizeof(label),"IN HAND (%zu)",model.heldWeapons.size());
-        if(ImGui::Button(label,{145,34})) { switchView(false); state.heldWeapons=true; }
+        if(tab(label)) { switchView(false); state.overflow=true; }
+        ImGui::SameLine(); std::snprintf(label,sizeof(label),"HANDS & HOLSTERS (%zu)",model.carried.size());
+        if(tab(label)) { switchView(false); state.carried=true; }
         const Rect left{{24, 110}, {119, 399}}, right{{239, 110}, {334, 399}}, pistol{{24, 421}, {334, 510}};
         const ImVec2 origin{380, 110};
         const float cell = (std::min)(59.f, (std::min)(590.f / (std::max)(1u, model.grid.columns()), 424.f / (std::max)(1u, model.grid.rows())));
@@ -120,7 +129,7 @@ namespace rock_backpack::ui
         centered(draw, {{122, 173}, {237, 211}}, "BACKPACK");
         centered(draw, {{122, 204}, {237, 242}}, "EXTERIOR");
         draw->AddLine({358, 68}, {358, 536}, edge());
-        if (!state.miscellaneous && !state.overflow && !state.heldWeapons) for (unsigned y = 0; y < model.grid.rows(); ++y) for (unsigned x = 0; x < model.grid.columns(); ++x) {
+        if (!state.miscellaneous && !state.overflow && !state.carried) for (unsigned y = 0; y < model.grid.rows(); ++y) for (unsigned x = 0; x < model.grid.columns(); ++x) {
             const ImVec2 p{origin.x + x * cell, origin.y + y * cell};
             draw->AddRectFilled(p, {p.x + cell, p.y + cell}, theme::packed(theme::current().surface));
             draw->AddRect(p, {p.x + cell, p.y + cell}, edge());
@@ -144,7 +153,7 @@ namespace rock_backpack::ui
         const storage::Entry* hovered{};
         for (const auto index : model.grid.spatialIndices()) {
             const auto& entry = model.grid.entries()[index];
-            if ((state.miscellaneous || state.overflow || state.heldWeapons) && entry.placement.location == storage::Location::Interior) continue;
+            if ((state.miscellaneous || state.overflow || state.carried) && entry.placement.location == storage::Location::Interior) continue;
             const auto* item = itemFor(model, entry.id); if (!item) continue;
             const auto rect = rectangle(entry);
             draw->AddRectFilled({rect.min.x + 2, rect.min.y + 2}, {rect.max.x - 2, rect.max.y - 2},
@@ -172,11 +181,11 @@ namespace rock_backpack::ui
             draw->AddRect(rect.min, rect.max, state.selected == item->id ? accent() : edge(), 1, state.selected == item->id ? 2.f : 1.f);
             if (rect.contains(pointer)) hovered = &entry;
         }
-        if (state.miscellaneous || state.overflow || state.heldWeapons) {
-            const auto& rows=state.heldWeapons?model.heldWeapons:state.overflow?model.overflow:model.miscellaneous;
+        if (state.miscellaneous || state.overflow || state.carried) {
+            const auto& rows=state.carried?model.carried:state.overflow?model.overflow:model.miscellaneous;
             ImGui::SetCursorPos(origin);
-            ImGui::BeginChild(state.heldWeapons?"Equipped weapons":state.overflow?"Overflow items":"Miscellaneous items",{590,424},ImGuiChildFlags_Borders);
-            if (rows.empty()) ImGui::TextWrapped(state.heldWeapons?"Equipped weapons do not use interior space. Stowing requires room.":state.overflow?"No overflow. Existing items and forced rewards that do not fit appear here.":"Holotapes, bobbleheads and other miscellaneous items appear here.");
+            ImGui::BeginChild(state.carried?"Hands and holsters":state.overflow?"Overflow items":"Miscellaneous items",{590,424},ImGuiChildFlags_Borders);
+            if (rows.empty()) ImGui::TextWrapped(state.carried?"Weapons in your hands and in Virtual Holsters appear here. They use no backpack space and do not add to the pack's weight.":state.overflow?"No overflow. Existing items and forced rewards that do not fit appear here.":"Holotapes, bobbleheads and other miscellaneous items appear here.");
             ImGuiListClipper clipper;
             clipper.Begin(int(rows.size()),48.f);
             while (clipper.Step()) for (int row=clipper.DisplayStart; row<clipper.DisplayEnd; ++row) {
@@ -187,7 +196,7 @@ namespace rock_backpack::ui
                 (void)ImGui::Selectable("##item",state.selected==item.id,0,{0,44});
                 if(ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
                     state.selected=item.id; state.selectedIndex=itemIndex;
-                    if(const auto* entry=model.grid.find(item.storageId);entry && !entry->busy && entry->placement.location!=storage::Location::Equipped) {
+                    if(const auto* entry=model.grid.find(item.storageId);entry && !entry->busy && !storage::onBody(entry->placement.location)) {
                         state.pressed=entry->id; state.pressPosition=pointer; state.rotated=entry->placement.rotated;
                         state.offsetX=state.offsetY=0;
                     }
@@ -199,7 +208,13 @@ namespace rock_backpack::ui
                     listDraw->AddImage(reinterpret_cast<ImTextureID>(image->view.Get()),p,{p.x+image->width*scale,p.y+image->height*scale});
                 }
                 const float endX=p.x+ImGui::GetContentRegionAvail().x;
-                listDraw->PushClipRect({p.x+48,p.y},{endX-75,p.y+44},true);
+                float nameEnd=endX-75;
+                if(state.carried) {
+                    const auto where=item.holster?holster_slots::name(item.holster):std::string_view{"In hand"};
+                    nameEnd=endX-235;
+                    listDraw->AddText({nameEnd+10,p.y+11},muted(),where.data(),where.data()+where.size());
+                }
+                listDraw->PushClipRect({p.x+48,p.y},{nameEnd,p.y+44},true);
                 listDraw->AddText({p.x+48,p.y+11},ink(),item.name.c_str()); listDraw->PopClipRect();
                 char count[24]; std::snprintf(count,sizeof(count),"x%u",item.count);
                 listDraw->AddText({endX-70,p.y+11},muted(),count);
@@ -231,7 +246,7 @@ namespace rock_backpack::ui
             if (left.contains(pointer)) destination = storage::Placement{storage::Location::LeftRifle};
             else if (right.contains(pointer)) destination = storage::Placement{storage::Location::RightRifle};
             else if (pistol.contains(pointer)) destination = storage::Placement{storage::Location::Pistol};
-            else if (!state.miscellaneous && !state.overflow && !state.heldWeapons && board.contains(pointer)) {
+            else if (!state.miscellaneous && !state.overflow && !state.carried && board.contains(pointer)) {
                 const auto x = unsigned((pointer.x - origin.x) / cell), y = unsigned((pointer.y - origin.y) / cell);
                 if (x >= state.offsetX && y >= state.offsetY) destination = storage::Placement{storage::Location::Interior, x - state.offsetX, y - state.offsetY, state.rotated};
             }
@@ -255,9 +270,15 @@ namespace rock_backpack::ui
         ImGui::SetCursorPos({24, 568});
         const Item* selected = state.selectedIndex < model.items.size() ? &model.items[state.selectedIndex] : nullptr;
         const auto* selectedEntry = selected ? model.grid.find(selected->storageId) : nullptr;
-        if (selected && selectedEntry) {
+        if (selected && selectedEntry && selectedEntry->placement.location==storage::Location::Holstered) {
+            const auto where=holster_slots::name(selected->holster);
             ImGui::TextUnformatted(selected->name.c_str());
-            ImGui::TextDisabled("Quantity %u   Weight %.2f", selectedEntry->count, selected->weight * selectedEntry->count);
+            ImGui::TextDisabled("Holstered: %.*s   Weight %.2f   Not in the backpack",int(where.size()),where.data(),selected->weight);
+            ImGui::TextDisabled("Draw it from the holster to use it.");
+        } else if (selected && selectedEntry) {
+            ImGui::TextUnformatted(selected->name.c_str());
+            ImGui::TextDisabled("Quantity %u   Weight %.2f%s", selectedEntry->count, selected->weight * selectedEntry->count,
+                selectedEntry->placement.location==storage::Location::Equipped?"   In hand, not in the backpack":"");
             ImGui::BeginDisabled(selectedEntry->busy || state.dragging);
             const bool weapon = storage::isWeapon(selectedEntry->kind);
             if (ImGui::Button(weapon ? (selected->equipped?"UNEQUIP":"EQUIP") : "GRAB", {94, 38})) submit(selected, selected->equipped && weapon?ActionKind::ToggleWeapon:ActionKind::Grab);

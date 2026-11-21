@@ -7,6 +7,7 @@ A physical backpack for Fallout 4 VR, built on [ROCK](https://github.com/brunoca
 - Weapon mounts: a rifle on each side and a pistol below. Put a held weapon on a mount to store it, and grab it from the mount to draw it.
 - Interior stash: release a held or loose item inside the backpack and it goes into your inventory.
 - Inventory panel: a world-space panel on the backpack for browsing, moving, splitting, merging, using, dropping and equipping items.
+- Hands and holsters: the weapon in your hand and the weapons in Virtual Holsters slots are carried on your body, not in the backpack. They take no backpack space and are listed with their weight on the panel's HANDS & HOLSTERS page. Holstered weapons are drawn from the holster itself.
 - Wear and pull: return the backpack to your back and reach over your shoulder to take it out again.
 
 ## Requirements
@@ -14,6 +15,7 @@ A physical backpack for Fallout 4 VR, built on [ROCK](https://github.com/brunoca
 - Fallout 4 VR with F4SE VR
 - [ROCK](https://github.com/brunocatani/ROCK) 1.0 or later
 - RPS UI Framework (draws the panels)
+- Optional: Virtual Holsters, so holstered weapons stay out of the backpack
 
 ## Building
 

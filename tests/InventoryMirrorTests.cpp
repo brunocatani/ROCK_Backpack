@@ -105,4 +105,24 @@ int main()
     pending.grid.clearReservation(); pendingItems[0].equipped=false;
     check(pending.reconcile(pendingItems),"confirmed stow reconcile");
     check(pending.grid.entries().front().placement.location==Location::Interior,"reserved weapon could not stow");
+
+    // Virtual Holsters keeps a holstered gun in the player inventory. That unit
+    // and the one in the hand are on the body and must never take bag cells.
+    Ledger body; body.grid=Grid(3,1);
+    auto drawn=item(801,Kind::LongGun,1,8100); drawn.equipped=true;
+    auto holstered=item(802,Kind::LongGun,1,8200); holstered.holster=4;
+    std::vector<Stack> carried{drawn,holstered,item(803,Kind::LongGun,1,8300)};
+    auto at=[&](Location location) { unsigned count{}; for(const auto& e:body.grid.entries()) if(e.placement.location==location) count+=e.count; return count; };
+    check(body.reconcile(carried) && at(Location::Equipped)==1 && at(Location::Holstered)==1 && at(Location::Interior)==1 && at(Location::Overflow)==0,
+        "hand or holster unit consumed backpack capacity");
+    check(body.grid.spatialIndices().size()==1,"holstered weapon remained a grid hit target");
+    const auto holsteredId=body.records[1].id;
+    carried[1].holster=0; carried.pop_back(); // drawn back out of the holster into the bag
+    check(body.reconcile(carried) && body.find(holsteredId) && body.grid.find(holsteredId)->placement.location==Location::Interior,
+        "unit leaving a holster lost its identity or bag placement");
+    auto pair=item(804,Kind::Pistol,2,8400); pair.equipped=true; pair.holster=3;
+    std::vector<Stack> twins{pair};
+    Ledger shared; shared.grid=Grid(1,1);
+    check(shared.reconcile(twins) && shared.grid.entries().size()==2 && shared.grid.spatialIndices().empty(),
+        "one stack in hand and holster did not split into two body units");
 }

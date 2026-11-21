@@ -99,6 +99,9 @@ namespace
             { "ammo", "10mm Rounds", "", Category::Ammo, Icon::Grenades, 180, 0, .01f },
             { "tape", "Overseer's Log", "", Category::Misc, Icon::OpenHand, 1, 0, 0, false, true },
             { "bobblehead", "Perception Bobblehead", "", Category::Misc, Icon::OpenHand, 1, 0, 0 },
+            { "drawn", "Assault Rifle", "", Category::Weapons, Icon::CombatRifle, 1, 0, 13.0f, true },
+            { "hip", "Deliverer", "", Category::Weapons, Icon::Pistol10mm, 1, 0, 2.5f },
+            { "shoulder", "Laser Musket", "", Category::Weapons, Icon::HuntingRifle, 1, 0, 12.6f },
         };
         std::uint64_t nextId = 1;
         for (auto& item : model.items) {
@@ -107,7 +110,7 @@ namespace
                 item.category == Category::Aid ? storage::Kind::Aid : item.category == Category::Ammo ? storage::Kind::Ammo :
                 item.category == Category::Junk ? storage::Kind::Junk : storage::Kind::Misc;
             if (item.category == Category::Weapons) kind = storage::Kind::LongGun;
-            if (item.id == "10mm" || item.id == "plasma") kind = storage::Kind::Pistol;
+            if (item.id == "10mm" || item.id == "plasma" || item.id == "hip") kind = storage::Kind::Pistol;
             if (item.id == "knife") kind = storage::Kind::Knife;
             if (item.id == "melee") kind = storage::Kind::Melee;
             if (item.id == "minigun") kind = storage::Kind::Heavy;
@@ -117,6 +120,9 @@ namespace
             if (item.id == "rifle") placement = {storage::Location::LeftRifle};
             if (item.id == "combat") placement = {storage::Location::RightRifle};
             if (item.id == "10mm") placement = {storage::Location::Pistol};
+            if (item.id == "drawn") placement = {storage::Location::Equipped};
+            if (item.id == "hip") { placement = {storage::Location::Holstered}; item.holster = 4; }
+            if (item.id == "shoulder") { placement = {storage::Location::Holstered}; item.holster = 2; }
             // Sample-only compatibility keys. Production keys come from the native inventory backend.
             model.grid.insert({item.storageId, kind, item.count, item.count > 1 ? item.storageId : 0, placement});
         }
@@ -165,7 +171,7 @@ namespace
         auto itemImagePath = ui::stimpakImagePath();
         auto inventoryPath = itemImagePath.parent_path() / "Inventory.json";
         bool editMounts=false, mirror=false, fullNotice=false, exercise=false, front=false, isometric=false, sample=false, stashPreview=false, selectionPreview=false;
-        bool inventoryView=false, miscellaneous=false, overflow=false, heldWeapons=false, exerciseMisc=false;
+        bool inventoryView=false, miscellaneous=false, overflow=false, carried=false, exerciseMisc=false;
         bool exerciseOverflow=false;
         bool pullPromptPreview=false;
         for (int i = 1; argv && i < argc; ++i) {
@@ -178,7 +184,7 @@ namespace
             else if (std::wstring_view(argv[i]) == L"--exercise") exercise=true;
             else if (std::wstring_view(argv[i]) == L"--inventory-view") inventoryView=true;
             else if (std::wstring_view(argv[i]) == L"--misc") { inventoryView=true; miscellaneous=true; }
-            else if (std::wstring_view(argv[i]) == L"--in-hand") { inventoryView=true; heldWeapons=true; }
+            else if (std::wstring_view(argv[i]) == L"--carried") { inventoryView=true; carried=true; }
             else if (std::wstring_view(argv[i]) == L"--overflow") { inventoryView=true; overflow=true; }
             else if (std::wstring_view(argv[i]) == L"--exercise-overflow") { inventoryView=true; overflow=true; exerciseOverflow=true; }
             else if (std::wstring_view(argv[i]) == L"--exercise-misc") { inventoryView=true; exerciseMisc=true; }
@@ -259,8 +265,8 @@ namespace
         loadPictures();
         ui::ViewState view; view.selected = "stimpak"; view.presentation = 1;
         view.miscellaneous=miscellaneous;
-        view.overflow=overflow; view.heldWeapons=heldWeapons;
-        if(miscellaneous || overflow || heldWeapons) view.selected.clear();
+        view.overflow=overflow; view.carried=carried;
+        if(miscellaneous || overflow || carried) view.selected.clear();
         if (capture.empty()) { ShowWindow(hwnd, show); UpdateWindow(hwnd); }
         bool done = false; unsigned frames{}, viewportWidth=1440, viewportHeight=900; int result = 0;
         while (!done) {
@@ -302,7 +308,7 @@ namespace
             }
             if(exerciseMisc && frames>=1 && frames<=12) {
                 const unsigned phase=(frames-1)%4;
-                const ImVec2 point=frames<=4?ImVec2{610,80}:frames<=8?ImVec2{520,135}:ImVec2{65,630};
+                const ImVec2 point=frames<=4?ImVec2{480,80}:frames<=8?ImVec2{520,135}:ImVec2{65,630};
                 ImGui::GetIO().AddMousePosEvent(point.x,point.y);
                 ImGui::GetIO().AddMouseButtonEvent(0,phase==1 || phase==2);
             }

@@ -63,7 +63,7 @@ namespace rock_backpack
         if(!player || !reconcileNative()) return false;
         std::vector<inventory_mirror::Stack> projected;
         for(const auto& row:_nativeSnapshot.rows) projected.push_back({row.formId,row.stackId,row.count,
-            row.uniqueBase,row.uniqueIndex,row.kind,row.name,row.weight,row.equipped,row.stackIdentity,row.instanceIdentity});
+            row.uniqueBase,row.uniqueIndex,row.kind,row.name,row.weight,row.equipped,row.stackIdentity,row.instanceIdentity,row.holster});
         for(const auto& sale:outgoing) {
             const auto found=std::find_if(projected.begin(),projected.end(),[&](const auto& row){
                 return row.form==sale.row.formId && row.stackWitness==sale.row.stackIdentity && row.instanceWitness==sale.row.instanceIdentity;
@@ -117,7 +117,7 @@ namespace rock_backpack
         for(std::size_t i=0;i<snapshot.rows.size();++i) sourceRows.emplace(snapshot.rows[i].stackIdentity,i);
         std::vector<inventory_mirror::Stack> stacks; stacks.reserve(snapshot.rows.size());
         for(const auto& row:snapshot.rows) stacks.push_back({row.formId,row.stackId,row.count,
-            row.uniqueBase,row.uniqueIndex,row.kind,row.name,row.weight,row.equipped,row.stackIdentity,row.instanceIdentity});
+            row.uniqueBase,row.uniqueIndex,row.kind,row.name,row.weight,row.equipped,row.stackIdentity,row.instanceIdentity,row.holster});
         _native.nextId=(std::max)(_native.nextId,_nextId);
         _native.nextAppearance=(std::max)(_native.nextAppearance,_nextId);
         if(!_native.reconcile(stacks,debit)) {
@@ -145,7 +145,7 @@ namespace rock_backpack
     }
     bool BackpackStorage::placeNative(storage::ItemId id,storage::Placement destination)
     {
-        const auto* entry=_native.grid.find(id); if(!entry || entry->busy || entry->placement.location==storage::Location::Equipped ||
+        const auto* entry=_native.grid.find(id); if(!entry || entry->busy || storage::onBody(entry->placement.location) ||
             _native.grid.fits(entry->kind,destination,id)!=storage::Result::Ok) return false;
         if(!storage::isMount(destination.location)) {
             const bool moved=_native.grid.move(id,destination)==storage::Result::Ok;

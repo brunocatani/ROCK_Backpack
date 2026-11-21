@@ -14,6 +14,7 @@ namespace rock_backpack::inventory_mirror
         float weight{};
         bool equipped{};
         std::uint64_t stackWitness{},instanceWitness{}; // comparisons only; never serialized or dereferenced
+        std::uint8_t holster{}; // Virtual Holsters slot holding one unit; 0 = none
     };
     struct Record {
         storage::ItemId id{};
@@ -82,22 +83,22 @@ namespace rock_backpack::inventory_mirror
                 return debited?4:e && storage::isMount(e->placement.location)?
                     (matched[i] && native[*matched[i]].equipped?2:0):
                     e && e->placement.location==storage::Location::Overflow?3:
-                    e && e->placement.location==storage::Location::Equipped?2:1;
+                    e && storage::onBody(e->placement.location)?2:1;
             };
             std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){return rank(a)<rank(b);});
             std::vector<std::optional<std::size_t>> mergeTarget(native.size());
             std::vector<std::uint64_t> groupKey(native.size());
             auto idCounter=nextId,appearanceCounter=nextAppearance;
             // Native equipped flags apply to a stack. Exactly ONE weapon unit
-            // is in the hand; any other units still require interior capacity.
+            // is in the hand and ONE in a holster that names the stack; any
+            // other units still require interior capacity.
             std::vector<bool> consumed(records.size());
-            for(std::size_t n=0;n<native.size();++n) {
+            const auto carry=[&](std::size_t n,storage::Location location) {
                 const auto& source=native[n];
-                if(!source.equipped || !storage::isWeapon(source.kind)) continue;
                 std::optional<std::size_t> reuse;
-                for(const auto i:order) if(matched[i]==n) {
+                for(const auto i:order) if(matched[i]==n && !consumed[i]) {
                     const auto* e=grid.find(records[i].id);
-                    if(e && e->placement.location==storage::Location::Equipped) { reuse=i; break; }
+                    if(e && e->placement.location==location) { reuse=i; break; }
                     if(!reuse && e && e->count==1) reuse=i;
                 }
                 if(!idCounter || idCounter==UINT64_MAX || !appearanceCounter || appearanceCounter==UINT64_MAX) return false;
@@ -108,9 +109,14 @@ namespace rock_backpack::inventory_mirror
                         record.appearance=appearanceCounter++;
                     record.observed=source;
                 }
-                groupKey[n]=record.id;
-                if(next.insert({record.id,source.kind,1,record.id,{storage::Location::Equipped}})!=storage::Result::Ok) return false;
+                if(!groupKey[n]) groupKey[n]=record.id;
+                if(next.insert({record.id,source.kind,1,groupKey[n],{location}})!=storage::Result::Ok) return false;
                 kept.push_back(std::move(record)); --remaining[n];
+                return true;
+            };
+            for(std::size_t n=0;n<native.size();++n) if(storage::isWeapon(native[n].kind)) {
+                if(native[n].equipped && !carry(n,storage::Location::Equipped)) return false;
+                if(native[n].holster && remaining[n] && !carry(n,storage::Location::Holstered)) return false;
             }
             for(const auto i:order) {
                 if(consumed[i]) continue;
@@ -121,7 +127,7 @@ namespace rock_backpack::inventory_mirror
                 copy.count=(std::min)(copy.count,remaining[*index]);
                 if(!groupKey[*index]) groupKey[*index]=copy.id;
                 copy.stackKey=groupKey[*index];
-                const bool relocate=copy.placement.location==storage::Location::Overflow || copy.placement.location==storage::Location::Equipped ||
+                const bool relocate=copy.placement.location==storage::Location::Overflow || storage::onBody(copy.placement.location) ||
                     (storage::isMount(copy.placement.location) && copy.count!=1);
                 if(relocate || next.fits(copy.kind,copy.placement)!=storage::Result::Ok) {
                     const auto admission=inventory_capacity::evaluate(next,copy.kind,false,inventory_capacity::Source::ExistingInventory);

@@ -36,7 +36,7 @@ int main(int argc, char** argv)
     model.items.push_back({.id="5",.name="Equipped pistol",.count=1,.equipped=true,.formId=15,.storageId=5,.appearance=5});
     require(ui::savePreviewInventory(model,path),"equipped snapshot write");
     const auto equipped=ui::loadPreviewInventory(path);
-    require(equipped && equipped->heldWeapons.size()==1 && equipped->grid.find(5)->placement.location==storage::Location::Equipped,"equipped nonspatial list lost");
+    require(equipped && equipped->carried.size()==1 && equipped->grid.find(5)->placement.location==storage::Location::Equipped,"equipped nonspatial list lost");
     { std::ofstream file(path, std::ios::trunc); file << "{\"schema\":1,\"columns\":0,\"rows\":8,\"items\":[]}"; }
     require(!ui::loadPreviewInventory(path), "invalid dimensions must fail closed");
     { std::ofstream file(path, std::ios::trunc); file << "{broken"; }

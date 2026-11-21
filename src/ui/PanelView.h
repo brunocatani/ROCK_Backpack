@@ -24,7 +24,7 @@ namespace rock_backpack::ui
         bool dragging{}, rotated{};
         bool miscellaneous{};
         bool overflow{};
-        bool heldWeapons{};
+        bool carried{};
         Hand dragHand{Hand::None};
         int splitQuantity{1};
     };

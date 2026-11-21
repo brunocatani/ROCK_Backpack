@@ -3,6 +3,7 @@
 #include "PlayerInventory.h"
 #include "ui/ItemIconPolicy.h"
 #include "NativeInventory.h"
+#include "VirtualHolsters.h"
 
 #include "RE/Bethesda/Actor.h"
 #include "RE/Bethesda/ActorValueInfo.h"
@@ -459,6 +460,28 @@ namespace rock_backpack::player_inventory
                 }
             }
             return false;
+        }
+
+        // Virtual Holsters names a holstered weapon by the first stack element
+        // whose name matches in native order: the custom display name when the
+        // element carries instance and display data, else the base name. An
+        // element without extra data never matches. Mirrors that rule exactly
+        // so the unit tagged here is the one the holster shows.
+        [[nodiscard]] std::string_view holsterName(
+            const RE::BGSInventoryItem::Stack& stack,
+            const ClassifiedItem& classified) noexcept
+        {
+            const auto* extra = stack.extra.get();
+            if (!extra) {
+                return {};
+            }
+            if (extra->HasType(RE::EXTRA_DATA_TYPE::kInstanceData)) {
+                if (const auto* text = extra->GetByType<RE::ExtraTextDisplayData>()) {
+                    const char* name = text->displayName.c_str();
+                    return name ? std::string_view{ name } : std::string_view{};
+                }
+            }
+            return classified.baseName ? std::string_view{ classified.baseName } : std::string_view{};
         }
 
         [[nodiscard]] std::uint32_t pipboySlotMask(
@@ -1010,9 +1033,13 @@ namespace rock_backpack::player_inventory
             revision.addContext(
                 player->race ? player->race->GetFormID() : 0,
                 pipboySlotMask(*player));
+            virtual_holsters::Names holsters;
+            const bool tagHolsters =
+                &container == player && virtual_holsters::occupied(holsters);
+            std::array<bool, holster_slots::kCount + 1> claimed{};
             visitVisibleStacks(
                 *player,
-                [&snapshot, &revision, player](
+                [&snapshot, &revision, player, &holsters, &claimed, tagHolsters](
                     const ClassifiedItem& classified,
                     const RE::BGSInventoryItem::Stack& stack,
                     const std::uint32_t stackId,
@@ -1067,6 +1094,18 @@ namespace rock_backpack::player_inventory
                         .uniqueIndex = unique.index,
                         .kind = storageKind(classified, instanceData),
                     });
+                    // A single equipped unit is the one in the hand, never
+                    // the holstered one, even when the names agree.
+                    if (tagHolsters && classified.weapon && !(equipped && count == 1)) {
+                        const auto key = holsterName(stack, classified);
+                        for (std::uint8_t slot = 1; !key.empty() && slot <= holster_slots::kCount; ++slot) {
+                            if (!claimed[slot] && holsters[slot] == key) {
+                                claimed[slot] = true;
+                                snapshot.rows.back().holster = slot;
+                                break;
+                            }
+                        }
+                    }
                 }, &container);
             snapshot.revision = revision.finish(true);
             std::sort(

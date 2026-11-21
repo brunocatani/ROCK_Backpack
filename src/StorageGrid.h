@@ -14,12 +14,14 @@ namespace rock_backpack::storage
     // Values are saved in layouts. RetiredLegHolster (the removed right-hip
     // holster) is never placeable and never reused; savedLocation moves an
     // old save's hip weapon to Overflow, which reconciliation then places
-    // in the bag interior.
-    enum class Location : std::uint8_t { Interior, LeftRifle, RightRifle, Pistol, RetiredLegHolster, Overflow, Equipped };
+    // in the bag interior. Equipped (in the hand) and Holstered (in a Virtual
+    // Holsters slot) are units carried on the body: listed, never in the bag.
+    enum class Location : std::uint8_t { Interior, LeftRifle, RightRifle, Pistol, RetiredLegHolster, Overflow, Equipped, Holstered };
     constexpr Location savedLocation(std::uint8_t value)
     { return value==std::uint8_t(Location::RetiredLegHolster)?Location::Overflow:Location(value); }
     constexpr bool validKind(Kind kind) { return unsigned(kind) <= unsigned(Kind::Knife); }
     constexpr bool isMount(Location location) { return location >= Location::LeftRifle && location <= Location::Pistol; }
+    constexpr bool onBody(Location location) { return location == Location::Equipped || location == Location::Holstered; }
     constexpr bool isWeapon(Kind kind)
     { return kind == Kind::LongGun || kind == Kind::Pistol || kind == Kind::Melee || kind == Kind::Knife || kind == Kind::Sniper || kind == Kind::Heavy; }
     constexpr Kind weaponKind(bool melee, bool knife, bool pistol, bool sniper, bool heavy, bool thrown)
@@ -36,8 +38,8 @@ namespace rock_backpack::storage
     constexpr bool accepts(Location slot, Kind kind)
     {
         if (!validKind(kind) ||
-            static_cast<unsigned>(slot) > static_cast<unsigned>(Location::Equipped)) return false;
-        if(slot==Location::Equipped) return isWeapon(kind);
+            static_cast<unsigned>(slot) > static_cast<unsigned>(Location::Holstered)) return false;
+        if(onBody(slot)) return isWeapon(kind);
         if(slot==Location::Overflow) return true;
         // Each backpack mount holds one exact, non-thrown weapon.
         if (slot == Location::RightRifle || slot==Location::LeftRifle || slot == Location::Pistol) return isWeapon(kind);
@@ -108,7 +110,7 @@ namespace rock_backpack::storage
         Result fits(Kind kind, const Placement& placement, ItemId ignore = 0) const
         {
             if (!accepts(placement.location, kind)) return Result::Incompatible;
-            if (kind == Kind::Misc || placement.location==Location::Overflow || placement.location==Location::Equipped)
+            if (kind == Kind::Misc || placement.location==Location::Overflow || onBody(placement.location))
                 return !placement.x && !placement.y && !placement.rotated ? Result::Ok : Result::Outside;
             if (placement.location != Location::Interior) {
                 if (placement.x || placement.y || placement.rotated) return Result::Outside;
@@ -144,7 +146,7 @@ namespace rock_backpack::storage
         Result insert(const Entry& entry)
         {
             if (!entry.id || find(entry.id) || !entry.count) return Result::Stale;
-            if ((isMount(entry.placement.location) || entry.placement.location==Location::Equipped) && entry.count != 1) return Result::InvalidQuantity;
+            if ((isMount(entry.placement.location) || onBody(entry.placement.location)) && entry.count != 1) return Result::InvalidQuantity;
             const auto result = fits(entry.kind, entry.placement);
             if (result == Result::Ok) {
                 reserveForInsert();
@@ -158,7 +160,7 @@ namespace rock_backpack::storage
             auto* entry = edit(id);
             if (!entry) return Result::Missing;
             if (entry->busy) return Result::Busy;
-            if ((isMount(placement.location) || placement.location==Location::Equipped) && entry->count != 1) return Result::InvalidQuantity;
+            if ((isMount(placement.location) || onBody(placement.location)) && entry->count != 1) return Result::InvalidQuantity;
             const auto result = fits(entry->kind, placement, id);
             if (result == Result::Ok) { _spatial.reserve(_spatial.size()+1); entry->placement = placement; indexSpatial(std::size_t(entry-_entries.data())); }
             return result;
@@ -201,7 +203,7 @@ namespace rock_backpack::storage
         bool setCount(ItemId id, std::uint32_t count)
         {
             auto* entry = edit(id);
-            if (!entry || !count || ((isMount(entry->placement.location) || entry->placement.location==Location::Equipped) && count != 1)) return false;
+            if (!entry || !count || ((isMount(entry->placement.location) || onBody(entry->placement.location)) && count != 1)) return false;
             entry->count = count; return true;
         }
     private:
@@ -209,7 +211,7 @@ namespace rock_backpack::storage
         {
             std::erase(_spatial,index);
             const auto& entry=_entries[index];
-            if (entry.kind != Kind::Misc && entry.placement.location!=Location::Overflow && entry.placement.location!=Location::Equipped) _spatial.push_back(index);
+            if (entry.kind != Kind::Misc && entry.placement.location!=Location::Overflow && !onBody(entry.placement.location)) _spatial.push_back(index);
         }
         Entry* edit(ItemId id) { return const_cast<Entry*>(find(id)); }
         unsigned _columns, _rows;

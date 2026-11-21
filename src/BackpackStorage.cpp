@@ -317,6 +317,7 @@ namespace rock_backpack
             item.formId=value.formId; item.name=value.name; item.category=value.category; item.icon=value.icon;
             item.count=entry->count; item.weight=value.weight; item.usable=value.usable; item.equipped=value.equipped && (!storage::isWeapon(entry->kind) || entry->placement.location==storage::Location::Equipped);
             item.slots=value.armorSlotLabel; item.zones=value.armorZoneFlags;
+            if(entry->placement.location==storage::Location::Holstered) item.holster=value.holster;
             result->weight+=item.weight*item.count; result->items.push_back(std::move(item));
         }
         result->indexItems(); return result;
@@ -410,9 +411,9 @@ namespace rock_backpack
         if(parsed.ec!=std::errc{} || parsed.ptr!=end) return storage::Result::Missing;
         auto* record=_native.find(id); if(!record) return storage::Result::Missing;
         auto result=storage::Result::Incompatible;
-        if(action.kind==ui::ActionKind::Move && action.destination.location!=storage::Location::Overflow && action.destination.location!=storage::Location::Equipped) {
+        if(action.kind==ui::ActionKind::Move && action.destination.location!=storage::Location::Overflow && !storage::onBody(action.destination.location)) {
             if(placeNative(id,action.destination)) result=storage::Result::Ok;
-        } else if(action.kind==ui::ActionKind::Split && !storage::isMount(action.destination.location) && action.destination.location!=storage::Location::Overflow && action.destination.location!=storage::Location::Equipped && _native.nextId<UINT64_MAX) {
+        } else if(action.kind==ui::ActionKind::Split && !storage::isMount(action.destination.location) && action.destination.location!=storage::Location::Overflow && !storage::onBody(action.destination.location) && _native.nextId<UINT64_MAX) {
             const auto next=_native.nextId;
             auto copy=*record; copy.id=next;
             _native.records.reserve(_native.records.size()+1);
@@ -424,6 +425,14 @@ namespace rock_backpack
         }
         if(result==storage::Result::Ok) { _layoutDirty=true; (void)reconcileNative(); ++_generation; }
         return result;
+    }
+    // Virtual Holsters owns a holstered unit and revalidates it only when its
+    // watched menus close, so a backpack draw or drop would leave a stale
+    // holster. The panel lists it; the holster itself is how it leaves.
+    bool BackpackStorage::holstered(storage::ItemId id) const
+    {
+        const auto* entry=_native.grid.find(id);
+        return entry && entry->placement.location==storage::Location::Holstered;
     }
     std::optional<storage::Kind> BackpackStorage::kind(storage::ItemId id) const
     {
@@ -440,7 +449,7 @@ namespace rock_backpack
     {
         std::scoped_lock lock(_mutex);
         auto* player=RE::PlayerCharacter::GetSingleton();
-        if(!player || _pending.id || _nativeStow || !reconcileNative() || expectedGeneration!=_generation) return {};
+        if(!player || _pending.id || _nativeStow || !reconcileNative() || expectedGeneration!=_generation || holstered(id)) return {};
         const auto value=nativeRow(id); if(!value.formId) return {};
         const auto handle=native::withdraw(*player,value,1,position);
         const auto ref=handle.get(); if(!ref) return {};
@@ -506,7 +515,7 @@ namespace rock_backpack
     bool BackpackStorage::use(storage::ItemId id, ui::ActionKind action,std::uint64_t expectedGeneration, player_inventory::Row* transferredWeapon)
     {
         std::scoped_lock lock(_mutex);
-        if(_pending.id || _nativeStow || !reconcileNative() || expectedGeneration!=_generation) return false;
+        if(_pending.id || _nativeStow || !reconcileNative() || expectedGeneration!=_generation || holstered(id)) return false;
         auto value=nativeRow(id); if(!value.formId) return false;
         bool accepted{};
         if(action==ui::ActionKind::Use) accepted=player_inventory::useItem(value)==player_inventory::UseActionResult::Used;
