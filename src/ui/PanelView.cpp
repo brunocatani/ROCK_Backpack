@@ -38,7 +38,7 @@ namespace rock_backpack::ui
             Rect inset(float x, float y) const { return {{min.x + x, min.y + y}, {max.x - x, max.y - y}}; }
         };
 
-        // Layout in the panel's 1000 x 750 units: a title bar, the exterior or
+        // Layout in the panel's 1000 x 840 units: a title bar, the exterior or
         // body column on the left, the interior on the right, and the selected
         // item across the bottom.
         constexpr float kTitleRule = 82, kColumnTop = 96, kContentTop = 154, kContentBottom = 556, kDetailRule = 570;
@@ -46,7 +46,10 @@ namespace rock_backpack::ui
         constexpr Rect kRifleLeft{{20, kContentTop}, {112, 470}}, kRifleRight{{238, kContentTop}, {330, 470}}, kBottomMount{{20, 482}, {330, kContentBottom}};
         constexpr Rect kExteriorChip{{20, kColumnTop}, {172, 142}}, kBodyChip{{178, kColumnTop}, {330, 142}};
         constexpr Rect kClose{{926, 14}, {980, 68}};
-        constexpr Rect kPicture{{20, 584}, {226, 706}};
+        constexpr Rect kPicture{{20, 584}, {226, 746}};
+        constexpr float kWeaponTop = 656, kWeaponBottom = 746, kStatusTop = 812;
+        constexpr std::array<std::string_view, 6> kDamageTypes{"Physical", "Poison", "Fire", "Energy", "Cryo", "Radiation"};
+        constexpr std::array<std::string_view, 5> kMeleeSpeeds{"Very slow", "Slow", "Medium", "Fast", "Very fast"};
 
         ImVec2 measure(FontRole role, float size, std::string_view text, float wrap = 0)
         { return theme::font(role)->CalcTextSizeA(size, FLT_MAX, wrap, text.data(), text.data() + text.size()); }
@@ -216,6 +219,11 @@ namespace rock_backpack::ui
         };
         // An item's picture filling rect, or its actual name when no picture
         // exists yet; never an unrelated stand-in icon.
+        // A weapon's caliber at the right of a slot's caption line.
+        const auto caliberTag = [&](ImDrawList* draw, Rect slot, const Item& item, float captionWidth) {
+            if (!item.weapon || !item.weapon->usesAmmo) return;
+            fitted(draw, FontRole::Interface, roles().smallFontSize, {{slot.min.x + captionWidth + 18, slot.min.y + 3}, {slot.max.x - 8, slot.min.y + 26}}, accent(), item.weapon->caliber, 1.f);
+        };
         const auto showItem = [&](ImDrawList* draw, Rect rect, const Item& item, bool busy, bool turn, float inset, bool named = true) {
             if (const auto* image = imageFor(item); drawable(image)) { itemBackdrop(draw, rect, busy); itemPicture(draw, rect, *image, turn, inset); }
             else {
@@ -261,7 +269,13 @@ namespace rock_backpack::ui
         if (!state.body) {
             for (const auto& [rect, label] : {std::pair{kRifleLeft, "Left"}, std::pair{kRifleRight, "Right"}, std::pair{kBottomMount, "Bottom"}}) {
                 card(draw, rect, false, false);
-                write(draw, FontRole::Interface, t.smallFontSize, {rect.min.x + 10, rect.min.y + 5}, muted(), label);
+                const auto location = rect.min.x == kRifleLeft.min.x && rect.max.y == kRifleLeft.max.y ? storage::Location::LeftRifle :
+                    rect.min.x == kRifleRight.min.x ? storage::Location::RightRifle : storage::Location::Pistol;
+                // An occupied mount's caption is its weapon's caliber instead.
+                const auto* mounted = model.grid.at(location);
+                const auto* item = mounted ? itemFor(model, mounted->id) : nullptr;
+                if (!item || !item->weapon || !item->weapon->usesAmmo)
+                    write(draw, FontRole::Interface, t.smallFontSize, {rect.min.x + 10, rect.min.y + 5}, muted(), label);
             }
         } else {
             const auto carried = [&](bool holstered, std::uint8_t slot) -> const Item* {
@@ -280,7 +294,7 @@ namespace rock_backpack::ui
                 card(draw, rect, chosen, hovered);
                 write(draw, FontRole::Interface, t.smallFontSize, {rect.min.x + 10, rect.min.y + 5}, chosen || hovered ? accent() : muted(), label);
                 const Rect inner{{rect.min.x + 6, rect.min.y + 28}, {rect.max.x - 6, rect.max.y - 6}};
-                if (item) showItem(draw, inner, *item, false, false, 3);
+                if (item) { showItem(draw, inner, *item, false, false, 3); caliberTag(draw, rect, *item, measure(FontRole::Interface, t.smallFontSize, label).x); }
                 else fitted(draw, FontRole::Interface, t.smallFontSize, inner, theme::packed(t.textDisabled), "Empty", .5f);
                 if (clicked && item) select(*item);
             };
@@ -362,6 +376,8 @@ namespace rock_backpack::ui
             // A mount keeps its caption above the item, like the body slots.
             const Rect area = interior ? rect.inset(2, 2) : Rect{{rect.min.x + 6, rect.min.y + 28}, {rect.max.x - 6, rect.max.y - 6}};
             showItem(draw, area, *item, entry.busy, turn, 4);
+            if (!interior && item->weapon && item->weapon->usesAmmo)
+                fitted(draw, FontRole::Interface, t.smallFontSize, {{rect.min.x + 10, rect.min.y + 3}, {rect.max.x - 8, rect.min.y + 26}}, accent(), item->weapon->caliber);
             if (entry.count > 1) {
                 char number[24]; std::snprintf(number, sizeof(number), "%u", entry.count);
                 const auto extent = measure(FontRole::Mono, t.smallFontSize, number);
@@ -415,6 +431,7 @@ namespace rock_backpack::ui
                 ImGui::Dummy({220, 110});
             }
             ImGui::TextDisabled("x%u   %.2f weight", hovered->count, item->weight * hovered->count);
+            if (item->weapon && item->weapon->usesAmmo) ImGui::Text("Ammo: %s   x%u", item->weapon->caliber.c_str(), item->weapon->ammoCount);
             if (hovered->busy) ImGui::TextUnformatted("Transfer in progress");
             ImGui::EndTooltip();
         }
@@ -468,6 +485,7 @@ namespace rock_backpack::ui
         float statusLeft = 24;
         if (selected && selectedEntry) {
             statusLeft = 242;
+            const auto* weaponInfo = selected->weapon ? &*selected->weapon : nullptr;
             card(draw, kPicture, false, false, false);
             showItem(draw, kPicture.inset(1, 1), *selected, selectedEntry->busy, false, 8);
             fitted(draw, FontRole::Strong, 28, {{242, 580}, {980, 616}}, ink(), selected->name);
@@ -476,15 +494,65 @@ namespace rock_backpack::ui
             std::snprintf(meta, sizeof(meta), "%.*s   Quantity %u   Weight %.2f%s", int(where.size()), where.data(), selectedEntry->count,
                 selected->weight * selectedEntry->count, selectedEntry->kind == storage::Kind::Armor && selected->equipped ? "   Worn" : "");
             fitted(draw, FontRole::Interface, t.fontSize, {{242, 618}, {980, 644}}, muted(), meta);
+            if (weaponInfo) {
+                // The ammunition first and large, so it can be matched against
+                // ammo on the ground at a glance; then the item card's numbers.
+                if (weaponInfo->usesAmmo) {
+                    const Rect ammo{{242, kWeaponTop}, {470, kWeaponBottom}};
+                    card(draw, ammo, true, false);
+                    write(draw, FontRole::Interface, t.smallFontSize, {ammo.min.x + 12, ammo.min.y + 5}, muted(), "AMMO");
+                    char carried[24]; std::snprintf(carried, sizeof(carried), "x%u", weaponInfo->ammoCount);
+                    const float countWidth = measure(FontRole::Mono, t.fontSize, carried).x;
+                    write(draw, FontRole::Mono, t.fontSize, {ammo.max.x - countWidth - 12, ammo.min.y + 5}, weaponInfo->ammoCount ? ink() : theme::packed(t.invalid), carried);
+                    fitted(draw, FontRole::Strong, 34, {{ammo.min.x + 12, ammo.min.y + 26}, {ammo.max.x - 12, ammo.min.y + 64}}, accent(), weaponInfo->caliber);
+                    if (weaponInfo->ammo != weaponInfo->caliber)
+                        fitted(draw, FontRole::Interface, t.smallFontSize, {{ammo.min.x + 12, ammo.min.y + 64}, {ammo.max.x - 12, ammo.max.y - 4}}, muted(), weaponInfo->ammo);
+                }
+                // Stat cells: a caption over its value, four columns in two rows.
+                const float left = weaponInfo->usesAmmo ? 482.f : 242.f;
+                const float column = (980.f - left - 3 * 6) / 4;
+                const auto stat = [&](unsigned col, unsigned row, unsigned span, std::string_view caption, std::string_view value, std::string_view extra = {}) {
+                    const Rect box{{left + col * (column + 6), kWeaponTop + row * 46}, {left + (col + span) * (column + 6) - 6, kWeaponTop + row * 46 + 44}};
+                    card(draw, box, false, false);
+                    write(draw, FontRole::Interface, t.smallFontSize - 2, {box.min.x + 8, box.min.y + 2}, muted(), caption);
+                    const float valueWidth = measure(FontRole::Strong, 22, value).x;
+                    write(draw, FontRole::Strong, 22, {box.min.x + 8, box.min.y + 18}, ink(), value);
+                    if (!extra.empty()) fitted(draw, FontRole::Interface, t.smallFontSize, {{box.min.x + valueWidth + 16, box.min.y + 18}, {box.max.x - 6, box.max.y - 2}}, accent(.9f), extra);
+                };
+                char text[48], extra[96]{};
+                // Damage: the first type the weapon deals, then every other type it adds.
+                std::size_t first = weaponInfo->damage.size();
+                for (std::size_t i = 0; i < weaponInfo->damage.size(); ++i) if (weaponInfo->damage[i] >= .5f) { first = i; break; }
+                if (first < weaponInfo->damage.size()) {
+                    std::snprintf(text, sizeof(text), "%.0f", weaponInfo->damage[first]);
+                    std::size_t used{};
+                    if (first) used += std::snprintf(extra, sizeof(extra), "%.*s", int(kDamageTypes[first].size()), kDamageTypes[first].data());
+                    for (std::size_t i = first + 1; i < weaponInfo->damage.size() && used < sizeof(extra) - 1; ++i) if (weaponInfo->damage[i] >= .5f)
+                        used += std::snprintf(extra + used, sizeof(extra) - used, "%s+%.0f %.*s", used ? "  " : "", weaponInfo->damage[i], int(kDamageTypes[i].size()), kDamageTypes[i].data());
+                } else std::snprintf(text, sizeof(text), "-");
+                stat(0, 0, 2, "DAMAGE", text, extra);
+                if (weaponInfo->melee) {
+                    const auto speed = weaponInfo->meleeSpeed >= 0 && std::size_t(weaponInfo->meleeSpeed) < kMeleeSpeeds.size() ? kMeleeSpeeds[std::size_t(weaponInfo->meleeSpeed)] : std::string_view{"-"};
+                    stat(2, 0, 2, "SPEED", speed);
+                } else {
+                    std::snprintf(text, sizeof(text), "%.0f", weaponInfo->rateOfFire); stat(2, 0, 1, "FIRE RATE", text);
+                    std::snprintf(text, sizeof(text), "%.0f", weaponInfo->range); stat(3, 0, 1, "RANGE", text);
+                    std::snprintf(text, sizeof(text), "%.0f", weaponInfo->accuracy); stat(0, 1, 1, "ACCURACY", text);
+                }
+                if (weaponInfo->capacity && weaponInfo->usesAmmo) { std::snprintf(text, sizeof(text), "%u", unsigned(weaponInfo->capacity)); stat(weaponInfo->melee ? 0 : 1, 1, 1, "MAGAZINE", text); }
+                std::snprintf(text, sizeof(text), "%.1f", selected->weight); stat(2, 1, 1, "WEIGHT", text);
+                if (weaponInfo->value >= 0) { std::snprintf(text, sizeof(text), "%d", weaponInfo->value); stat(3, 1, 1, "VALUE", text); }
+            }
+            const float actionTop = weaponInfo ? kWeaponBottom + 12 : 656;
             if (selectedEntry->placement.location == storage::Location::Holstered) {
-                write(draw, FontRole::Interface, t.fontSize, {242, 664}, ink(), "Held by Virtual Holsters. Draw it from the holster to use it.");
+                write(draw, FontRole::Interface, t.fontSize, {242, actionTop + 12}, ink(), "Held by Virtual Holsters. Draw it from the holster to use it.");
             } else {
                 const bool enabled = !selectedEntry->busy && !state.dragging;
                 const bool weapon = storage::isWeapon(selectedEntry->kind);
                 float x = 242;
                 const auto next = [&](const char* id, std::string_view label, bool on = true, bool primary = false) {
                     const float width = (std::max)(104.f, measure(FontRole::Interface, t.fontSize, label).x + 32);
-                    const Rect rect{{x, 654}, {x + width, 702}};
+                    const Rect rect{{x, actionTop}, {x + width, actionTop + 46}};
                     x += width + 8;
                     return button(id, rect, label, enabled && on, primary);
                 };
@@ -534,9 +602,9 @@ namespace rock_backpack::ui
         } else {
             write(draw, FontRole::Strong, 26, {24, 584}, ink(), "Select an item");
             write(draw, FontRole::Interface, t.fontSize, {24, 624}, muted(),
-                "Point at an item to inspect it and drag it to arrange the bag. Release an item inside the backpack to store it.", 950);
+                "Point at an item to inspect it; a weapon shows its ammo and stats. Drag items to arrange the bag, and release one inside the backpack to store it.", 950);
         }
-        fitted(draw, FontRole::Interface, t.smallFontSize, {{statusLeft, 712}, {980, 740}}, muted(.85f), model.status);
+        fitted(draw, FontRole::Interface, t.smallFontSize, {{statusLeft, kStatusTop}, {980, kStatusTop + 26}}, muted(.85f), model.status);
         ImGui::End(); return action;
     }
 }

@@ -18,7 +18,7 @@ int main(int argc,char** argv)
     { std::ofstream file(path,std::ios::binary|std::ios::trunc); file<<original; }
     std::string error;
     auto settings=BackpackConfig::readOnly(error,path).value();
-    require(settings.panelPhysicalWidth==44 && settings.panelPhysicalHeight==33 && settings.localOffset.z==10,"relative panel values did not resolve against calibration");
+    require(settings.panelPhysicalWidth==44 && settings.panelPhysicalHeight==rock_backpack::kDefaultPanelPhysicalHeightGameUnits+3 && settings.localOffset.z==10,"relative panel values did not resolve against calibration");
     require(std::abs(settings.mounts.positions[0].x-12.592592f)<.00001f && std::abs(settings.mounts.rotations[2].y+33.025402f)<.00001f,"captured weapon defaults changed");
     for(const auto slot:{storage::Location::LeftRifle,storage::Location::RightRifle,storage::Location::Pistol}) {
         const auto facing=zones::visualRotation(slot);

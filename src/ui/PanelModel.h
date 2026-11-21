@@ -6,13 +6,29 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 #include <unordered_map>
 
 namespace rock_backpack::ui
 {
-    inline constexpr unsigned kWidth = 1000, kHeight = 750;
+    inline constexpr unsigned kWidth = 1000, kHeight = 840;
+    // A weapon's numbers as the Pip-Boy item card computes them (perks,
+    // mods and the stack's condition applied by the game's own formulas).
+    struct WeaponInfo
+    {
+        std::string caliber, ammo;       // ammo short name ("10mm") and full name
+        std::uint32_t ammoCount{};       // rounds of that ammo the player carries
+        bool usesAmmo{};
+        // Physical, Poison, Fire, Energy, Cryo, Radiation, as the item card orders them.
+        std::array<float, 6> damage{};
+        bool melee{};
+        float rateOfFire{}, range{}, accuracy{};
+        std::uint16_t capacity{};
+        std::int32_t value{ -1 };
+        std::int8_t meleeSpeed{ -1 };    // MELEE_ATTACK_SPEED, very slow (0) to very fast (4)
+    };
     struct Item
     {
         std::string id, name, slots;
@@ -25,6 +41,7 @@ namespace rock_backpack::ui
         storage::ItemId storageId{};
         std::uint64_t appearance{};
         std::uint8_t holster{}; // Virtual Holsters slot of a holstered unit
+        std::optional<WeaponInfo> weapon;
     };
     struct Model
     {

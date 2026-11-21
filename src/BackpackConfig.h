@@ -16,7 +16,8 @@ namespace rock_backpack
 {
     // Captured physical panel size. RPS UI scales the layout onto it.
     inline constexpr float kDefaultPanelPhysicalWidthGameUnits = 40.5f;
-    inline constexpr float kDefaultPanelPhysicalHeightGameUnits = 30.0f;
+    // Keeps the panel's 1000 x 840 layout undistorted at the default width.
+    inline constexpr float kDefaultPanelPhysicalHeightGameUnits = 34.02f;
     inline constexpr float kMinimumPanelPhysicalDimensionGameUnits = 8.0f;
     inline constexpr float kMaximumPanelPhysicalDimensionGameUnits = 60.0f;
 

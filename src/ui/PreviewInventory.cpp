@@ -18,6 +18,10 @@ namespace rock_backpack::ui
                     {"kind",unsigned(entry->kind)},{"category",unsigned(item.category)},{"count",entry->count},{"stack",entry->stackKey},
                     {"location",unsigned(entry->placement.location)},{"x",entry->placement.x},{"y",entry->placement.y},
                     {"rotated",entry->placement.rotated},{"weight",item.weight},{"usable",item.usable},{"equipped",item.equipped},{"holster",item.holster}});
+                if (const auto& w = item.weapon)
+                    data["items"].back()["weapon"] = {{"caliber",w->caliber},{"ammo",w->ammo},{"ammoCount",w->ammoCount},{"usesAmmo",w->usesAmmo},
+                        {"damage",w->damage},{"melee",w->melee},{"rateOfFire",w->rateOfFire},{"range",w->range},{"accuracy",w->accuracy},
+                        {"capacity",w->capacity},{"value",w->value},{"meleeSpeed",w->meleeSpeed}};
             }
             std::filesystem::create_directories(path.parent_path());
             auto temporary = path; temporary += L".tmp";
@@ -45,6 +49,16 @@ namespace rock_backpack::ui
                 item.id = std::to_string(item.storageId); item.name = value.at("name"); item.formId = value.at("form");
                 item.count = value.at("count"); item.weight = value.at("weight"); item.usable = value.at("usable");
                 item.equipped=value.value("equipped",false); item.holster=value.value("holster",std::uint8_t{});
+                if (const auto w = value.find("weapon"); w != value.end() && w->is_object()) {
+                    WeaponInfo info;
+                    info.caliber = w->value("caliber", std::string{}); info.ammo = w->value("ammo", std::string{});
+                    info.ammoCount = w->value("ammoCount", 0u); info.usesAmmo = w->value("usesAmmo", false);
+                    info.damage = w->value("damage", info.damage); info.melee = w->value("melee", false);
+                    info.rateOfFire = w->value("rateOfFire", 0.f); info.range = w->value("range", 0.f); info.accuracy = w->value("accuracy", 0.f);
+                    info.capacity = w->value("capacity", std::uint16_t{}); info.value = w->value("value", -1); info.meleeSpeed = w->value("meleeSpeed", std::int8_t{-1});
+                    if (info.caliber.size() > 128 || info.ammo.size() > 256) return {};
+                    item.weapon = std::move(info);
+                }
                 const auto kind = value.at("kind").get<unsigned>(), category = value.at("category").get<unsigned>(), location = value.at("location").get<unsigned>();
                 if (kind > unsigned(storage::Kind::Knife) || category >= 6 || item.holster > holster_slots::kCount || location > unsigned(data.at("schema")==5?storage::Location::Holstered:data.at("schema")==4?storage::Location::Equipped:data.at("schema")==3?storage::Location::Overflow:storage::Location::RetiredLegHolster) ||
                     item.name.size() > 512 || !std::isfinite(item.weight) || item.weight < 0) return {};

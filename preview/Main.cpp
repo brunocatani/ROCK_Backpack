@@ -105,8 +105,23 @@ namespace
             { "hip", "Deliverer", "", Category::Weapons, Icon::Pistol10mm, 1, 0, 2.5f },
             { "shoulder", "Laser Musket", "", Category::Weapons, Icon::HuntingRifle, 1, 0, 12.6f },
         };
+        // Sample item-card numbers; in the game they come from the Pip-Boy's own formulas.
+        const auto gun = [](const char* caliber, const char* ammo, unsigned carried, float physical, float energy, float rate, float range, float accuracy, unsigned capacity, int value) {
+            ui::WeaponInfo info; info.caliber = caliber; info.ammo = ammo; info.ammoCount = carried; info.usesAmmo = true;
+            info.damage[0] = physical; info.damage[3] = energy; info.rateOfFire = rate; info.range = range; info.accuracy = accuracy;
+            info.capacity = std::uint16_t(capacity); info.value = value; return info;
+        };
         std::uint64_t nextId = 1;
         for (auto& item : model.items) {
+            if (item.id == "10mm") item.weapon = gun("10mm", "10mm Round", 180, 18, 0, 46, 83, 61, 12, 53);
+            if (item.id == "rifle" || item.id == "sniper") item.weapon = gun(".308", ".308 Round", 0, 50, 0, 3, 165, 74, 6, 110);
+            if (item.id == "combat" || item.id == "drawn") item.weapon = gun(".45", ".45 Round", 64, 33, 0, 8, 83, 66, 20, 280);
+            if (item.id == "shotgun") item.weapon = gun("Shell", "12 Gauge Shell", 22, 50, 0, 6, 46, 9, 8, 87);
+            if (item.id == "plasma") item.weapon = gun("Plasma", "Plasma Cartridge", 40, 18, 18, 33, 119, 59, 30, 250);
+            if (item.id == "shoulder") item.weapon = gun("Fusion Cell", "Fusion Cell", 75, 0, 30, 0, 119, 60, 1, 57);
+            if (item.id == "hip") item.weapon = gun("10mm", "10mm Round", 180, 28, 0, 54, 83, 70, 12, 600);
+            if (item.id == "minigun") item.weapon = gun("5mm", "5mm Round", 900, 8, 0, 133, 119, 21, 500, 382);
+            if (item.id == "knife" || item.id == "melee") { ui::WeaponInfo info; info.melee = true; info.damage[0] = item.id == "knife" ? 12.f : 20.f; info.meleeSpeed = item.id == "knife" ? 4 : 2; info.value = 25; item.weapon = info; }
             item.storageId = nextId++;
             auto kind = item.category == Category::Armor ? storage::Kind::Armor :
                 item.category == Category::Aid ? storage::Kind::Aid : item.category == Category::Ammo ? storage::Kind::Ammo :
@@ -174,6 +189,7 @@ namespace
         auto inventoryPath = itemImagePath.parent_path() / "Inventory.json";
         bool editMounts=false, mirror=false, fullNotice=false, exercise=false, front=false, isometric=false, sample=false, stashPreview=false, selectionPreview=false;
         bool inventoryView=false, overflow=false, body=false;
+        std::string selectItem;
         bool exerciseOverflow=false;
         bool pullPromptPreview=false;
         for (int i = 1; argv && i < argc; ++i) {
@@ -186,6 +202,7 @@ namespace
             else if (std::wstring_view(argv[i]) == L"--exercise") exercise=true;
             else if (std::wstring_view(argv[i]) == L"--inventory-view") inventoryView=true;
             else if (std::wstring_view(argv[i]) == L"--body") { inventoryView=true; body=true; }
+            else if (std::wstring_view(argv[i]) == L"--select" && i + 1 < argc) { inventoryView=true; for (const wchar_t* c = argv[++i]; *c; ++c) selectItem.push_back(char(*c)); }
             else if (std::wstring_view(argv[i]) == L"--overflow") { inventoryView=true; overflow=true; }
             else if (std::wstring_view(argv[i]) == L"--exercise-overflow") { inventoryView=true; overflow=true; exerciseOverflow=true; }
             else if (std::wstring_view(argv[i]) == L"--front") front=true;
@@ -266,6 +283,7 @@ namespace
         ui::ViewState view; view.selected = "stimpak"; view.presentation = 1;
         view.overflow=overflow; view.body=body;
         if(overflow || body) view.selected.clear();
+        if(!selectItem.empty()) view.selected=selectItem;
         if (capture.empty()) { ShowWindow(hwnd, show); UpdateWindow(hwnd); }
         bool done = false; unsigned frames{}, viewportWidth=1440, viewportHeight=900; int result = 0;
         while (!done) {

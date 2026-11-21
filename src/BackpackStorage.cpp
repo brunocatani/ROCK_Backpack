@@ -5,6 +5,7 @@
 #include "BackpackItemService.h"
 #include "BackpackScene.h"
 #include "VirtualHolsters.h"
+#include "NativeWeaponStats.h"
 #include <algorithm>
 #include <cstring>
 #include <charconv>
@@ -312,6 +313,7 @@ namespace rock_backpack
         result->available=_nativeReady && _nativeAccess && _active<kBags;
         if(!result->available) return result;
         result->grid=_native.grid; result->holstersAvailable=virtual_holsters::available();
+        auto* player=RE::PlayerCharacter::GetSingleton();
         for(const auto& record:_native.records) {
             const auto* entry=_native.grid.find(record.id); if(!entry) continue;
             const auto value=nativeRow(record.id); if(!value.formId) continue;
@@ -321,6 +323,7 @@ namespace rock_backpack
             item.count=entry->count; item.weight=value.weight; item.usable=value.usable; item.equipped=value.equipped && (!storage::isWeapon(entry->kind) || entry->placement.location==storage::Location::Equipped);
             item.slots=value.armorSlotLabel; item.zones=value.armorZoneFlags;
             if(entry->placement.location==storage::Location::Holstered) item.holster=value.holster;
+            if(player && value.category==inventory_policy::Category::Weapons) item.weapon=weapon_stats::describe(*player,value.formId,value.stackIdentity);
             result->weight+=item.weight*item.count; result->items.push_back(std::move(item));
         }
         result->indexItems(); return result;

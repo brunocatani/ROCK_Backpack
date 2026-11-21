@@ -7,6 +7,7 @@
 #include "NativeInventoryAdmission.h"
 #include "NativePipboyInventory.h"
 #include "VirtualHolsters.h"
+#include "NativeWeaponStats.h"
 
 #include <ShlObj.h>
 
@@ -37,6 +38,7 @@ namespace
                 logger::error("Native inventory admission unavailable; backpack cannot enforce capacity safely"); return false;
             }
             if(!rock_backpack::native_pipboy::install()) logger::warn("Pip-Boy inventory filtering unavailable; original pages retained");
+            (void)rock_backpack::weapon_stats::install();
             return true;
         } catch (...) {
             logger::critical("ROCK Backpack startup failed; addon stays inactive"); return false;
