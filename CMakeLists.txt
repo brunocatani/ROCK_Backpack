@@ -380,6 +380,8 @@ add_test(NAME ROCKBackpackPreviewCapture COMMAND ROCKBackpackPreview
   --capture "${CMAKE_CURRENT_BINARY_DIR}/backpack-preview.png")
 add_test(NAME ROCKBackpackPullPromptCapture COMMAND ROCKBackpackPreview --pull-prompt-preview
   --capture "${CMAKE_CURRENT_BINARY_DIR}/pull-prompt-preview.png")
+add_test(NAME ROCKBackpackPreviewDragDrop COMMAND ROCKBackpackPreview --exercise-drop --sample
+  --capture "${CMAKE_CURRENT_BINARY_DIR}/preview-drag-drop.png")
 add_test(NAME ROCKBackpackPreviewOverflowDrag COMMAND ROCKBackpackPreview --exercise-overflow --sample
     --capture "${CMAKE_CURRENT_BINARY_DIR}/overflow-drag.png")
 

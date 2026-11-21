@@ -188,7 +188,7 @@ namespace
         auto itemImagePath = ui::stimpakImagePath();
         auto inventoryPath = itemImagePath.parent_path() / "Inventory.json";
         bool editMounts=false, mirror=false, fullNotice=false, exercise=false, front=false, isometric=false, sample=false, stashPreview=false, selectionPreview=false;
-        bool inventoryView=false, overflow=false, body=false;
+        bool inventoryView=false, overflow=false, body=false, exerciseDrop=false;
         std::string selectItem;
         bool exerciseOverflow=false;
         bool pullPromptPreview=false;
@@ -203,6 +203,7 @@ namespace
             else if (std::wstring_view(argv[i]) == L"--inventory-view") inventoryView=true;
             else if (std::wstring_view(argv[i]) == L"--body") { inventoryView=true; body=true; }
             else if (std::wstring_view(argv[i]) == L"--select" && i + 1 < argc) { inventoryView=true; for (const wchar_t* c = argv[++i]; *c; ++c) selectItem.push_back(char(*c)); }
+            else if (std::wstring_view(argv[i]) == L"--exercise-drop") { inventoryView=true; exerciseDrop=true; }
             else if (std::wstring_view(argv[i]) == L"--overflow") { inventoryView=true; overflow=true; }
             else if (std::wstring_view(argv[i]) == L"--exercise-overflow") { inventoryView=true; overflow=true; exerciseOverflow=true; }
             else if (std::wstring_view(argv[i]) == L"--front") front=true;
@@ -360,6 +361,12 @@ namespace
                 const auto point=scene.depositScreen();
                 ImGui::GetIO().AddMousePosEvent(point.x,point.y);
             }
+            // Drags the sample Combat Knife from the grid past the panel's right edge.
+            if(exerciseDrop && frames>=1 && frames<=10) {
+                const ImVec2 point=frames<3?ImVec2{600,180}:ImVec2{1200,400};
+                ImGui::GetIO().AddMousePosEvent(point.x,point.y);
+                ImGui::GetIO().AddMouseButtonEvent(0,frames>=2 && frames<7);
+            }
             ImGui::NewFrame();
             if (ImGui::IsKeyPressed(ImGuiKey_F5)) {
                 model = ui::loadPreviewInventory(inventoryPath).value_or(sampleInventory()); view = {}; view.selected = "stimpak"; view.presentation = 1;
@@ -384,11 +391,12 @@ namespace
             context->OMSetRenderTargets(1,&rtv,nullptr);
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
             if (action) simulation.apply(*action);
-            if (!capture.empty() && ++frames >= (exercise?50u:exerciseOverflow?24u:4u)) {
+            if (!capture.empty() && ++frames >= (exercise?50u:exerciseOverflow?24u:exerciseDrop?14u:4u)) {
+                const bool dropFailed=exerciseDrop && std::any_of(model.items.begin(),model.items.end(),[](const auto& item){return item.id=="knife";});
                 const bool overflowFailed=exerciseOverflow && (!model.grid.find(9001) || !model.grid.find(9002) ||
                     model.grid.find(9001)->placement.location!=storage::Location::LeftRifle ||
                     model.grid.find(9002)->placement.location!=storage::Location::Interior || model.items.size()!=2);
-                result = overflowFailed || (exercise && (!simulation.open || scene.mountPosition(0).x<=initialMountX ||
+                result = overflowFailed || dropFailed || (exercise && (!simulation.open || scene.mountPosition(0).x<=initialMountX ||
                     !simulation.model.grid.at(rock_backpack::storage::Location::LeftRifle) ||
                     scene.settings().stash.centers[1].x<=initialPlacement.stash.centers[1].x ||
                     scene.settings().stash.halves[1].x<=initialPlacement.stash.halves[1].x ||

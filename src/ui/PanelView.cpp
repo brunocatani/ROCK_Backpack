@@ -450,7 +450,18 @@ namespace rock_backpack::ui
             state.dragging = true;
         }
         const auto* dragged = model.grid.find(state.pressed);
-        if (state.dragging && dragged) {
+        // RPS UI keeps feeding a press that began on the panel after the ray
+        // leaves it, so a release beyond the panel's edge drops the item.
+        const bool pointerOutside = pointer.x > -FLT_MAX * .5f &&
+            (pointer.x < 0 || pointer.y < 0 || pointer.x >= float(kWidth) || pointer.y >= float(kHeight));
+        std::string dragStatus;
+        if (state.dragging && dragged && pointerOutside) {
+            const auto* item = itemFor(model, dragged->id);
+            dragStatus = "Release to drop " + (item ? item->name : std::string("the item"));
+            draw->AddRect({2, 2}, {float(kWidth) - 2, float(kHeight) - 2}, theme::packed(t.pending), t.rounding, 4.f);
+            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) submit(item, ActionKind::Drop);
+        } else if (state.dragging && dragged) {
+            dragStatus = "Drag beyond the panel's edge to drop";
             if (ImGui::IsKeyPressed(ImGuiKey_R, false)) { state.rotated = !state.rotated; std::swap(state.offsetX, state.offsetY); }
             std::optional<storage::Placement> destination;
             if (!state.body && kRifleLeft.contains(pointer)) destination = storage::Placement{storage::Location::LeftRifle};
@@ -604,7 +615,8 @@ namespace rock_backpack::ui
             write(draw, FontRole::Interface, t.fontSize, {24, 624}, muted(),
                 "Point at an item to inspect it; a weapon shows its ammo and stats. Drag items to arrange the bag, and release one inside the backpack to store it.", 950);
         }
-        fitted(draw, FontRole::Interface, t.smallFontSize, {{statusLeft, kStatusTop}, {980, kStatusTop + 26}}, muted(.85f), model.status);
+        fitted(draw, FontRole::Interface, t.smallFontSize, {{statusLeft, kStatusTop}, {980, kStatusTop + 26}},
+            dragStatus.empty() ? muted(.85f) : theme::packed(t.pending), dragStatus.empty() ? std::string_view(model.status) : std::string_view(dragStatus));
         ImGui::End(); return action;
     }
 }
