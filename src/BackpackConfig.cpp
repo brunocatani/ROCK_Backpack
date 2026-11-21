@@ -26,6 +26,7 @@ namespace rock_backpack
         constexpr std::array<std::string_view, 9> kCategories{ "01. Panel", "02. Inventory button", "03. Left rifle mount",
             "04. Right rifle mount", "05. Pistol mount", "06. Interior stash region", "07. Left rifle stash region",
             "08. Right rifle stash region", "09. Pistol stash region" };
+        constexpr std::string_view kTestingTable = "Testing";
         struct Name { std::string_view key, oldKey, help; };
         constexpr std::array<Name, 6> kPositionNames{ { { "X", "fX", "Weapon position along X" },
             { "Y", "fY", "Weapon position along Y" }, { "Z", "fZ", "Weapon position along Z" },
@@ -98,6 +99,14 @@ namespace rock_backpack
                         field.name.help, numberText(actual), numberText(minimum), numberText(maximum)),
                     settings::Group::Player, settings::ValueType::Float, "0.0" });
             }
+            result.push_back({ std::string(kTestingTable), "SummonToHand", "Testing",
+                "Puts the backpack into this hand (Left or Right) when the value changes to it.\n"
+                "Set None, then a hand again, to repeat. For tests.",
+                settings::Group::Developer, settings::ValueType::String, "None" });
+            result.push_back({ std::string(kTestingTable), "OpenInventory", "Testing",
+                "Opens the inventory panel of the nearby backpack when the value changes to true.\n"
+                "Set false, then true again, to repeat. For tests.",
+                settings::Group::Developer, settings::ValueType::Boolean, "false" });
             return result;
         }
 
@@ -132,13 +141,14 @@ namespace rock_backpack
             if (GetPrivateProfileIntW(L"Panel", L"iCalibrationVersion", 0, ini.c_str()) == 2)
                 legacy.push_back(ini);
             return std::make_unique<settings::Store>(
-                settings::Files{ directory, "ROCK Backpack", path.filename().string(), {},
+                settings::Files{ directory, "ROCK Backpack", path.filename().string(), std::string(BackpackConfig::kDeveloperFileName),
                     "## ROCK_Backpack.toml - ROCK Backpack placement calibration\n"
                     "## Every number is an adjustment to the shipped calibration: 0 keeps the shipped position, angle\n"
                     "## or size. Positions and sizes are game units, rotations degrees. Changes apply live. A value\n"
                     "## that takes its setting out of range keeps every setting at its last valid value until fixed.\n"
                     "## Your own notes are kept when they start with a single # on the lines above an option.\n",
-                    {} },
+                    "## ROCK_Backpack_Developer.toml - ROCK Backpack test controls\n"
+                    "## Each control acts once when its value changes, and applies live.\n" },
                 definitions(), settings::LegacyIni{ std::move(legacy), legacyKeys() });
         }
 
@@ -148,6 +158,13 @@ namespace rock_backpack
             const auto* enabled = store.find(kTables[0], "Enabled");
             if (!enabled) { error = "Enabled is not declared"; return {}; }
             result.panelEnabled = enabled->value == "true";
+            const auto* summon = store.find(kTestingTable, "SummonToHand");
+            const auto* open = store.find(kTestingTable, "OpenInventory");
+            if (!summon || !open) { error = "Testing controls are not declared"; return {}; }
+            if (summon->value == "Left") result.summonToHand = SummonHand::Left;
+            else if (summon->value == "Right") result.summonToHand = SummonHand::Right;
+            else if (summon->value != "None") { error = std::format("[{}] SummonToHand = {} is not None, Left or Right", kTestingTable, summon->value); return {}; }
+            result.openInventory = open->value == "true";
             for (unsigned i = 0; i < catalog.size(); ++i) {
                 const auto& field = catalog[i];
                 const auto* setting = store.find(kTables[field.table], field.name.key);
@@ -259,8 +276,9 @@ namespace rock_backpack
             for (const auto& message : _store->messages()) spdlog::warn("ROCK Backpack config: {}", message);
             parsed = fromStore(*_store, error);
         } catch (const std::exception& e) { error = e.what(); }
-        // A startup load can rewrite the file; watch from what it left.
+        // A startup load can rewrite the files; watch from what it left.
         _loadedStamp = captureStamp(_path);
+        _loadedDeveloperStamp = captureStamp(_path.parent_path() / kDeveloperFileName);
         if (!parsed) {
             spdlog::warn("ROCK Backpack config {} rejected; retaining last valid settings ({}).",
                 initialLoad ? "load" : "reload", error);
@@ -321,7 +339,8 @@ namespace rock_backpack
             }
             return;
         }
-        if (!_loadedStamp || *stamp != *_loadedStamp) {
+        if (!_loadedStamp || *stamp != *_loadedStamp ||
+            captureStamp(_path.parent_path() / kDeveloperFileName) != _loadedDeveloperStamp) {
             reload(false);
         }
     }
@@ -330,6 +349,8 @@ namespace rock_backpack
     {
         _sequence.fetch_add(1, std::memory_order_acq_rel);
         _panelEnabled.store(settings.panelEnabled, std::memory_order_relaxed);
+        _summonToHand.store(settings.summonToHand, std::memory_order_relaxed);
+        _openInventory.store(settings.openInventory, std::memory_order_relaxed);
         _panelYawDegrees.store(settings.panelYawDegrees,std::memory_order_relaxed);
         _offsetX.store(settings.localOffset.x, std::memory_order_relaxed);
         _offsetY.store(settings.localOffset.y, std::memory_order_relaxed);
@@ -362,6 +383,8 @@ namespace rock_backpack
             }
             settings.panelYawDegrees = _panelYawDegrees.load(std::memory_order_relaxed);
             settings.panelEnabled = _panelEnabled.load(std::memory_order_relaxed);
+            settings.summonToHand = _summonToHand.load(std::memory_order_relaxed);
+            settings.openInventory = _openInventory.load(std::memory_order_relaxed);
             settings.localOffset = {
                 _offsetX.load(std::memory_order_relaxed),
                 _offsetY.load(std::memory_order_relaxed),

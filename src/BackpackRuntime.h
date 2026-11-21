@@ -148,6 +148,8 @@ namespace rock_backpack
             const RockFrame& snapshot) noexcept;
         void resetRetrievalGesture() noexcept;
         void serviceBackpackOwnership(bool hasLooseWorldInstance) noexcept;
+        void serviceTestingControls(const BackpackSettings& settings) noexcept;
+        void summonBackpack(rock::api::Hand hand) noexcept;
         void serviceBackpackRetrievalTransaction() noexcept;
         void finishRetrievalTransaction(const char* outcome) noexcept;
         void failRetrievalTransaction(const char* reason) noexcept;
@@ -204,6 +206,9 @@ namespace rock_backpack
         std::atomic_bool _retrievalBusy{ false };
         std::atomic<rock::api::Hand> _retrievalHand{rock::api::Hand::None};
         bool _previousFeatureEnabled{ false };
+        // Game task only: the last applied developer test controls.
+        bool _testingControlsObserved{}, _appliedOpenInventory{};
+        SummonHand _appliedSummon{ SummonHand::None };
 
         // Native inventory work stays on the serialized F4SE task path. Every
         // owner-thread-only Grab call runs through the ROCK frame callback.

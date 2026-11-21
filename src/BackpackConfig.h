@@ -20,9 +20,15 @@ namespace rock_backpack
     inline constexpr float kMinimumPanelPhysicalDimensionGameUnits = 8.0f;
     inline constexpr float kMaximumPanelPhysicalDimensionGameUnits = 60.0f;
 
+    // Developer test controls in ROCK_Backpack_Developer.toml. Each acts once
+    // when its value changes to an active one, so a test bench can script it.
+    enum class SummonHand : std::uint8_t { None, Left, Right };
+
     struct BackpackSettings
     {
         bool panelEnabled{ true };
+        SummonHand summonToHand{ SummonHand::None };
+        bool openInventory{};
         panel_math::Vec3 localOffset{0,0,10};
         float panelPhysicalWidth{ kDefaultPanelPhysicalWidthGameUnits };
         float panelPhysicalHeight{ kDefaultPanelPhysicalHeightGameUnits };
@@ -44,6 +50,7 @@ namespace rock_backpack
     {
     public:
         static constexpr std::string_view kFileName = "ROCK_Backpack.toml";
+        static constexpr std::string_view kDeveloperFileName = "ROCK_Backpack_Developer.toml";
 
         BackpackConfig() noexcept { publish(BackpackSettings{}); }
         // Reads a settings file (default: the player's). A missing file is
@@ -72,12 +79,14 @@ namespace rock_backpack
 
         std::unique_ptr<RPS::Settings::Store> _store;
         std::filesystem::path _path;
-        std::optional<FileStamp> _loadedStamp;
+        std::optional<FileStamp> _loadedStamp, _loadedDeveloperStamp;
         bool _initialized{ false };
         bool _missingFileLogged{ false };
 
         mutable std::atomic_uint64_t _sequence{ 0 };
         std::atomic_bool _panelEnabled{ true };
+        std::atomic<SummonHand> _summonToHand{ SummonHand::None };
+        std::atomic_bool _openInventory{};
         std::atomic<float> _offsetX{ 0.0f };
         std::atomic<float> _offsetY{ 0.0f };
         std::atomic<float> _offsetZ{ 0.0f };

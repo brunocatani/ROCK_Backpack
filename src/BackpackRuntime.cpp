@@ -584,6 +584,67 @@ namespace rock_backpack
             }
         } catch (...) { logger::error("Managed backpack adoption failed; existing contents preserved"); }
     }
+    void BackpackRuntime::serviceTestingControls(const BackpackSettings& settings) noexcept
+    {
+        // The values present at the first frame are a starting state, not a request.
+        if (!_testingControlsObserved) {
+            _testingControlsObserved = true;
+            _appliedSummon = settings.summonToHand; _appliedOpenInventory = settings.openInventory;
+            return;
+        }
+        if (settings.openInventory != _appliedOpenInventory) {
+            _appliedOpenInventory = settings.openInventory;
+            if (settings.openInventory) {
+                _inventoryOpen = true;
+                logger::info("ROCK Backpack test control: inventory panel opened (active bag {:08X}).", _activeBagForm.load());
+            }
+        }
+        if (settings.summonToHand == _appliedSummon) return;
+        _appliedSummon = settings.summonToHand;
+        if (settings.summonToHand != SummonHand::None)
+            summonBackpack(settings.summonToHand == SummonHand::Left ? rock::api::Hand::Left : rock::api::Hand::Right);
+    }
+
+    // Puts the managed backpack on the back, then runs the shoulder pull's own
+    // retrieval for the hand, so the test path is the player's path.
+    void BackpackRuntime::summonBackpack(const rock::api::Hand hand) noexcept
+    {
+        const char* side = hand == rock::api::Hand::Left ? "left" : "right";
+        auto& storage = BackpackStorage::get();
+        const auto bag = storage.backpack().get();
+        if (!_sessionActive.load() || !_backpackFeatureEnabled.load() || !bag) {
+            logger::warn("ROCK Backpack test control: no managed backpack to put in the {} hand.", side); return;
+        }
+        rock::api::core::Snapshot core;
+        if (!_rock.client.core() || _rock.client.core()->getSnapshot(_rock.client.owner(), &core) != rock::api::Status::Ok) {
+            logger::warn("ROCK Backpack test control: ROCK is not ready; the backpack stays where it is."); return;
+        }
+        const auto frame = _rock.sample(core);
+        if (!frame.handsValid) { logger::warn("ROCK Backpack test control: hand state unavailable."); return; }
+        if (frame.leftHeldFormId == bag->formID || frame.rightHeldFormId == bag->formID) {
+            logger::info("ROCK Backpack test control: the backpack is already in a hand."); return;
+        }
+        bool expected = false;
+        if (!_retrievalBusy.compare_exchange_strong(expected, true)) {
+            logger::warn("ROCK Backpack test control: another retrieval is running."); return;
+        }
+        if (!storage.onBack() && !storage.returnBackpack()) {
+            _retrievalBusy.store(false);
+            logger::warn("ROCK Backpack test control: the loose backpack could not be put on the back."); return;
+        }
+        const auto& pose = hand == rock::api::Hand::Left ? frame.leftHandTransform : frame.rightHandTransform;
+        {
+            std::scoped_lock lock(_retrievalMutex);
+            _retrievalRequest = {.pending = true, .hand = hand, .dropPosition = {pose.translate[0], pose.translate[1], pose.translate[2]},
+                .worldGeneration = core.sample.worldGeneration, .skeletonGeneration = core.sample.skeletonGeneration,
+                .providerGeneration = core.sample.providerGeneration};
+            _backpackOnBack = false;
+            _retrievalHand = hand;
+        }
+        _realtimeUpdatesRequested = true;
+        logger::info("ROCK Backpack test control: backpack queued for the {} hand.", side);
+    }
+
     void BackpackRuntime::failRetrievalTransaction(
         const char* reason) noexcept
     {
@@ -1277,6 +1338,7 @@ namespace rock_backpack
             _previousFeatureEnabled = settings.panelEnabled;
         }
 
+        serviceTestingControls(settings);
         serviceBackpackRetrievalTransaction();
         { BACKPACK_PERF(StorageRequests); serviceStorageRequests(); }
         serviceStandIns(elapsedSeconds);
