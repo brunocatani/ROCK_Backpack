@@ -2,7 +2,6 @@
 #include "BackpackRuntime.h"
 #include "BackpackInteractionPolicy.h"
 #include "BackpackDropPolicy.h"
-#include "PerfTrace.h"
 #include <charconv>
 #include "f4vr/PlayerNodes.h"
 
@@ -87,7 +86,6 @@ namespace rock_backpack
     }
     void BackpackRuntime::processStorageFrame(const RockFrame& frame) noexcept
     {
-        BACKPACK_PERF(StorageFrame);
         try {
             if (!_rock.storage || !_rock.input || !_rock.grab) return;
             const auto owner = _rock.client.owner();
@@ -184,6 +182,7 @@ namespace rock_backpack
             if(_rock.storage) {
                 if(!ready || !model || !model->available || !_activeBagForm.load()) {
                     (void)_rock.storage->clearDisplaysAndRouting(owner);
+                    _displayShown={};
                 }
                 else {
                     // Nothing stashes over the shoulders: ROCK's built-in
@@ -197,7 +196,6 @@ namespace rock_backpack
                         _nextInteractionDiagnostic=frame.sample.frameIndex+180;
                         logger::warn("ROCK shoulder stash suppression refused, status={}",unsigned(routingStatus));
                     }
-                    BACKPACK_PERF(Displays);
                     for(unsigned i=0;i<collisionDisplays.size();++i) {
                         const auto& binding=collisionDisplays[i];
                         const auto& item=binding.item;
@@ -214,7 +212,10 @@ namespace rock_backpack
                                 status=_rock.storage->setDisplay(owner,&request);
                             }
                         }
-                        if(status!=api::Status::Ok) (void)_rock.storage->clearDisplay(owner,i+1);
+                        // Displays expire with their lease; an early clear is
+                        // needed only for one this owner set.
+                        if(status==api::Status::Ok) _displayShown[i]=true;
+                        else if(std::exchange(_displayShown[i],false)) (void)_rock.storage->clearDisplay(owner,i+1);
                     }
                 }
             }
@@ -271,14 +272,16 @@ namespace rock_backpack
             if (!active) (void)_rock.storage->clearHeldContacts(owner);
             for (unsigned h = 0; h < 2; ++h) {
                 const auto hand = h ? api::Hand::Left : api::Hand::Right;
+                // Each clears at scope exit only what this owner set and did
+                // not renew this frame.
                 struct FeedbackScope {
-                    const api::storage::Api* api; api::OwnerToken owner; api::Hand hand; bool keep{};
-                    ~FeedbackScope() { if (api && !keep) (void)api->clearCandidate(owner, hand); }
-                } feedback{_rock.storage, owner, hand};
+                    const api::storage::Api* api; api::OwnerToken owner; api::Hand hand; bool& shown; bool keep{};
+                    ~FeedbackScope() { if (api && !keep && shown) (void)api->clearCandidate(owner, hand); shown = keep; }
+                } feedback{_rock.storage, owner, hand, _candidateShown[h]};
                 struct DisplayScope {
-                    const api::storage::Api* api; api::OwnerToken owner; api::Hand hand; bool keep{};
-                    ~DisplayScope() { if (api && !keep) (void)api->clearSelection(owner,hand); }
-                } display{_rock.storage,owner,hand};
+                    const api::storage::Api* api; api::OwnerToken owner; api::Hand hand; bool& shown; bool keep{};
+                    ~DisplayScope() { if (api && !keep && shown) (void)api->clearSelection(owner,hand); shown = keep; }
+                } display{_rock.storage,owner,hand,_selectionShown[h]};
                 const auto& state = frame.handStates[h]; auto& gesture = _zoneGestures[h];
                 const auto suppress = [&](bool deposit, bool mounted) {
                     api::input::HandInputSuppressionRequest request;
@@ -304,9 +307,7 @@ namespace rock_backpack
                     !_weaponDrawBusy.load() && !gesture.releasing && !gesture.queued;
                 // A mounted weapon is drawn only by gripping it on the backpack
                 // and pulling it off (an authored pull).
-                bool pullOwnsInput{};
-                { BACKPACK_PERF(VisiblePull); pullOwnsInput=processVisibleWeaponPull(frame,h,pullAvailable,down,model.get(),collisionDisplays).ownsInput; }
-                if(pullOwnsInput) continue;
+                if(processVisibleWeaponPull(frame,h,pullAvailable,down,model.get(),collisionDisplays).ownsInput) continue;
                 if (const auto delivery = _deliveries[h].exchange(0)) _deliveryGestures[h].delivered(delivery);
                 const auto currentHeld = h ? frame.leftHeldFormId : frame.rightHeldFormId;
                 const bool depositGesture = _deliveryGestures[h].permits(currentHeld,available,down,pressed);
@@ -512,9 +513,9 @@ namespace rock_backpack
     {
         PullHint pull;
         { std::scoped_lock lock(_storageMailbox); pull=_pullHint; }
-        api::core::Snapshot current;
-        const bool sampled=_rock.client.core() && _rock.client.core()->getSnapshot(_rock.client.owner(),&current)==api::Status::Ok;
-        const bool fresh=sampled && current.providerReady && current.frikSkeletonReady && !current.menuBlocking && !current.configBlocking &&
+        const auto* frame=taskFrame();
+        const api::core::Snapshot current=frame?static_cast<const api::core::Snapshot&>(*frame):api::core::Snapshot{};
+        const bool fresh=frame && current.providerReady && current.frikSkeletonReady && !current.menuBlocking && !current.configBlocking &&
             _sessionActive.load() && _backpackFeatureEnabled.load() && _backpackOnBack.load() && pull.visible &&
             pull.bag==_activeBagForm.load() && pull.world==current.sample.worldGeneration && pull.skeleton==current.sample.skeletonGeneration &&
             pull.provider==current.sample.providerGeneration && current.sample.frameIndex>=pull.frame && current.sample.frameIndex-pull.frame<=3;
@@ -539,22 +540,14 @@ namespace rock_backpack
             completeItemAction(equipped->success?"Weapon equipped in the drawing hand":"Equip failed; the exact weapon remains in player inventory",equipped->success);
         }
         auto& storage = BackpackStorage::get();
-        api::core::Snapshot weightSnapshot;
-        if (_rock.client.core() && _rock.client.owner() &&
-            _rock.client.core()->getSnapshot(_rock.client.owner(), &weightSnapshot) == api::Status::Ok) {
-            const auto weightFrame = _rock.sample(weightSnapshot);
-            storage.refreshWeight(weightFrame.rightHolding ? weightFrame.rightHeldFormId : 0, weightFrame.leftHolding ? weightFrame.leftHeldFormId : 0,
-                !_backpackOnBack.load());
-        }
-        if (storage.pending() && !_retrievalBusy.load()) {
-            api::core::Snapshot core;
-            if (_rock.client.core()->getSnapshot(_rock.client.owner(), &core) == api::Status::Ok) {
-                const auto frame = _rock.sample(core);
-                const auto ref = storage.pendingReference().get();
-                if (frame.handsValid && ref) {
-                    if (holds(frame, 0, ref->formID) || holds(frame, 1, ref->formID)) (void)storage.completeDelivery(true);
-                    else if (storage.needsRecovery()) (void)storage.completeDelivery(false);
-                }
+        const auto* frame = taskFrame();
+        if (frame) storage.refreshWeight(frame->rightHolding ? frame->rightHeldFormId : 0, frame->leftHolding ? frame->leftHeldFormId : 0,
+            !_backpackOnBack.load());
+        if (frame && storage.pending() && !_retrievalBusy.load()) {
+            const auto ref = storage.pendingReference().get();
+            if (frame->handsValid && ref) {
+                if (holds(*frame, 0, ref->formID) || holds(*frame, 1, ref->formID)) (void)storage.completeDelivery(true);
+                else if (storage.needsRecovery()) (void)storage.completeDelivery(false);
             }
         }
         std::array<std::optional<StashRequest>, 2> requests;

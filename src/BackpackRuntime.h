@@ -229,6 +229,12 @@ namespace rock_backpack
         // The shoulder pull prompt is shown; the control task presents it each frame.
         std::atomic_bool _pullPromptVisible{};
         [[nodiscard]] bool needsRealtimeUpdates() const noexcept;
+        // Control task only: the one ROCK publication a task run reads, sampled
+        // at its start, so its services share one frame instead of each making
+        // its own seven provider calls. Null when ROCK published nothing.
+        RockFrame _taskFrame{};
+        bool _taskFrameValid{};
+        [[nodiscard]] const RockFrame* taskFrame() const noexcept { return _taskFrameValid ? &_taskFrame : nullptr; }
 
         // The scheduler thread never touches engine or UI state. It only enqueues
         // one coalesced F4SE task. F4SE may execute those tasks on worker
@@ -329,6 +335,10 @@ namespace rock_backpack
         std::vector<std::uint32_t> _storedReferences;
         std::array<ZoneGesture, 2> _zoneGestures{}; // owner thread only
         bool _storageHandsIdle{}; // owner thread only: hand state released while no bag is out
+        // Owner thread only: what this owner set in ROCK's storage feedback and
+        // has not cleared, so idle frames make no clearing calls.
+        std::array<bool, 2> _candidateShown{}, _selectionShown{};
+        std::array<bool, 3> _displayShown{};
         std::array<std::atomic_uint32_t,2> _deliveries{};
         std::array<storage::DeliveryGesture,2> _deliveryGestures{};
         std::uint64_t _bagClaim{};

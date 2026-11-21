@@ -6,7 +6,6 @@
 #include "BackpackWeight.h"
 #include "ui/PreviewInventory.h"
 #include "BackpackItemService.h"
-#include "PerfTrace.h"
 
 #include "vrcf/VRControllersManager.h"
 #include <Windows.h>
@@ -510,7 +509,9 @@ namespace rock_backpack
         for (const unsigned h : {1u, 0u}) {
             const auto hand = h ? Hand::Left : Hand::Right;
             input::RawWandButtonState grip;
-            const bool raw = _rock.input && _rock.input->getRawWandButtonState(_rock.client.owner(), hand, kRetrievalGripButtonId, &grip) == Status::Ok &&
+            // Only the left hand takes the bag off; the right hand's state
+            // resets every frame, so its grip is never read.
+            const bool raw = h == 1 && _rock.input && _rock.input->getRawWandButtonState(_rock.client.owner(), hand, kRetrievalGripButtonId, &grip) == Status::Ok &&
                 grip.available && grip.sampleAgeMilliseconds<150;
             const auto& pose = h ? snapshot.leftHandTransform : snapshot.rightHandTransform;
             const retrieval_policy::Vec3 position{pose.translate[0], pose.translate[1], pose.translate[2]};
@@ -960,7 +961,6 @@ namespace rock_backpack
     {
         // Registration and command admission share ROCK's owner callback. The
         // resolved base form is immutable after game-data-ready publication.
-        BACKPACK_PERF(RockFrame);
         if (!_gameDataReady.load(std::memory_order_acquire) ||
             !_rock.ensureBackpackPoses(_backpackBaseFormId)) return;
         if (!_grabWakeRegistered && _rock.grab && _rock.grab->setEventCallback) {
@@ -1006,10 +1006,8 @@ namespace rock_backpack
         auto& storage = BackpackStorage::get();
         const auto reference = storage.backpack().get(); if (!reference) return;
         if (reference->IsDisabled()) { _backpackOnBack = true; return; }
-        core::Snapshot core;
-        if (_rock.client.core()->getSnapshot(_rock.client.owner(), &core) != Status::Ok) return;
-        const auto frame = _rock.sample(core);
-        if (backpack_return::evaluate(reference->formID, _retrievalBusy.load(), frame) != backpack_return::Decision::Return) return;
+        const auto* frame = taskFrame(); if (!frame) return;
+        if (backpack_return::evaluate(reference->formID, _retrievalBusy.load(), *frame) != backpack_return::Decision::Return) return;
         // Owning the exact reference makes return independent of event-ring
         // delivery, cell scans, throw speed and native inventory pickup.
         if (!storage.returnBackpack()) return;
@@ -1081,10 +1079,10 @@ namespace rock_backpack
         const auto entries=_entryCueHands.exchange(0);
         ZoneHint hint;
         { std::scoped_lock lock(_storageMailbox); hint = _zoneHint; }
-        rock::api::core::Snapshot snapshot;
         const auto now = std::chrono::steady_clock::now();
-        const bool ready=_sessionActive.load() && _rock.client.core() &&
-            _rock.client.core()->getSnapshot(_rock.client.owner(), &snapshot) == rock::api::Status::Ok &&
+        const auto* frame = taskFrame();
+        const rock::api::core::Snapshot snapshot = frame ? static_cast<const rock::api::core::Snapshot&>(*frame) : rock::api::core::Snapshot{};
+        const bool ready=_sessionActive.load() && frame &&
             snapshot.providerReady && !snapshot.menuBlocking && !snapshot.configBlocking;
         const bool enabled=_backpackFeatureEnabled.load();
         if(!ready || !enabled) _hapticActiveUntil={};
@@ -1174,7 +1172,6 @@ namespace rock_backpack
 
     void BackpackRuntime::sendInventoryModel() noexcept
     {
-        BACKPACK_PERF(InventoryModel);
         try {
             auto& storage = BackpackStorage::get();
             auto model = storage.model(_inventoryStatus);
@@ -1231,9 +1228,8 @@ namespace rock_backpack
         // Stored weapon references can finish loading after the bag is selected.
         if (force || now >= _nextStoredReferenceRestore) {
             _nextStoredReferenceRestore = now + kStoredReferenceRestoreInterval;
-            rock::api::core::Snapshot frame;
-            if(_rock.client.core() && _rock.client.core()->getSnapshot(_rock.client.owner(),&frame)==rock::api::Status::Ok &&
-                _sessionActive.load() && frame.providerReady && !frame.menuBlocking && !frame.configBlocking)
+            const auto* frame = taskFrame();
+            if(frame && _sessionActive.load() && frame->providerReady && !frame->menuBlocking && !frame->configBlocking)
                 BackpackStorage::get().restoreStoredReferences();
         }
         // Everything the model shows advances the storage generation or marks
@@ -1306,8 +1302,6 @@ namespace rock_backpack
 
     void BackpackRuntime::onFrame() noexcept try
     {
-        perf_trace::summary();
-        BACKPACK_PERF(OnFrame);
         std::scoped_lock control(_controlMutex);
         if (!_gameDataReady.load(std::memory_order_acquire)) {
             return;
@@ -1328,6 +1322,12 @@ namespace rock_backpack
             _nextRockRetry = std::chrono::steady_clock::now() + std::chrono::seconds(5);
             (void)registerRockConsumer(true);
         }
+        {
+            rock::api::core::Snapshot taskCore;
+            _taskFrameValid = _rock.client.core() && _rock.client.owner() &&
+                _rock.client.core()->getSnapshot(_rock.client.owner(), &taskCore) == rock::api::Status::Ok;
+            _taskFrame = _taskFrameValid ? _rock.sample(taskCore) : RockFrame{};
+        }
         const BackpackSettings settings = _config.snapshot();
         _backpackFeatureEnabled.store(
             settings.panelEnabled,
@@ -1340,7 +1340,7 @@ namespace rock_backpack
 
         serviceTestingControls(settings);
         serviceBackpackRetrievalTransaction();
-        { BACKPACK_PERF(StorageRequests); serviceStorageRequests(); }
+        serviceStorageRequests();
         serviceStandIns(elapsedSeconds);
         serviceBackpackReturn();
         serviceHaptics();
@@ -1353,7 +1353,7 @@ namespace rock_backpack
                 _nextAnchorScan ==
                     std::chrono::steady_clock::time_point{} ||
                 now >= _nextAnchorScan)) {
-            { BACKPACK_PERF(CellScan); rebuildCurrentCellAnchors(); }
+            rebuildCurrentCellAnchors();
             _nextAnchorScan = now + kAnchorScanInterval;
         }
 
@@ -1489,7 +1489,7 @@ namespace rock_backpack
         refreshInventoryModel(priorBag != backpack->formID);
         std::array<storage::Kind,3> mountKinds{};
         const auto mounts = BackpackStorage::get().mounts(mountKinds);
-        { BACKPACK_PERF(SceneUpdate); _scene.update(*backpack, mounts, settings.mounts,mountKinds,elapsedSeconds); }
+        _scene.update(*backpack, mounts, settings.mounts,mountKinds,elapsedSeconds);
         publishCollisionDisplays();
         const auto displayContainer=BackpackStorage::get().displayContainer();
         {
@@ -1502,12 +1502,12 @@ namespace rock_backpack
         }
         ZoneHint zoneHint;
         { std::scoped_lock lock(_storageMailbox); zoneHint = _zoneHint; }
-        rock::api::core::Snapshot guidanceFrame;
-        const bool guidanceFresh = _rock.client.core() && _rock.client.core()->getSnapshot(_rock.client.owner(), &guidanceFrame) == rock::api::Status::Ok &&
-            guidanceFrame.providerReady && !guidanceFrame.menuBlocking && !guidanceFrame.configBlocking &&
-            guidanceFrame.sample.frameIndex >= zoneHint.frame && guidanceFrame.sample.frameIndex - zoneHint.frame <= 3;
+        const auto* guidanceFrame = taskFrame();
+        const bool guidanceFresh = guidanceFrame &&
+            guidanceFrame->providerReady && !guidanceFrame->menuBlocking && !guidanceFrame->configBlocking &&
+            guidanceFrame->sample.frameIndex >= zoneHint.frame && guidanceFrame->sample.frameIndex - zoneHint.frame <= 3;
         if(guidanceFresh) {
-            const auto held=_rock.sample(guidanceFrame);
+            const auto& held=*guidanceFrame;
             if(held.handsValid) {
                 if(held.rightHeldFormId==backpack->formID) _panelBagRight=true;
                 else if(held.leftHeldFormId==backpack->formID) _panelBagRight=false;

@@ -4,7 +4,6 @@
 #include "BackpackWeight.h"
 #include "BackpackItemService.h"
 #include "BackpackScene.h"
-#include "PerfTrace.h"
 #include <algorithm>
 #include <cstring>
 #include <charconv>
@@ -86,7 +85,6 @@ namespace rock_backpack
     }
     void BackpackStorage::refreshWeight(std::uint32_t rightHeld, std::uint32_t leftHeld, bool mirrorInUse)
     {
-        BACKPACK_PERF(RefreshWeight);
         std::scoped_lock lock(_mutex);
         const auto now = std::chrono::steady_clock::now();
         if (now < _nextWeightUpdate) return;
