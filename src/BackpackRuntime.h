@@ -380,7 +380,6 @@ namespace rock_backpack
         };
         std::array<VisiblePull,2> _visiblePulls{}; // owner-frame thread only
         std::uint64_t _nextVisiblePullDiagnostic{};
-        std::uint64_t _nextInteractionDiagnostic{}; // owner thread
         unsigned _pendingEntryCueHands{}; // owner thread; published with the frame's zone hint
         std::atomic_uint32_t _entryCueHands{}; // Owner publishes; game task drains.
         std::chrono::steady_clock::time_point _nextRockRetry{};

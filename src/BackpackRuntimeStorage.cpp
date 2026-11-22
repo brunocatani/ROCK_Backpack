@@ -185,20 +185,9 @@ namespace rock_backpack
                     _displayShown={};
                 }
                 else {
-                    // Weapons go on the backpack's own mounts, so ROCK's
-                    // shoulder stash and retrieval of weapons stay off while
-                    // it is worn. A held loose item still stashes over the
-                    // shoulder into the inventory, which the pack mirrors, so
-                    // it lands in the backpack.
-                    api::storage::ShoulderRouting routing;
-                    routing.flags=static_cast<std::uint32_t>(api::storage::ShoulderRoutingFlag::KeepLooseItemStash);
-                    routing.handMask=3; routing.worldGeneration=frame.sample.worldGeneration;
-                    routing.skeletonGeneration=frame.sample.skeletonGeneration; routing.providerGeneration=frame.sample.providerGeneration;
-                    const auto routingStatus=_rock.storage->setShoulderRouting(owner,&routing);
-                    if(routingStatus!=api::Status::Ok && frame.sample.frameIndex>=_nextInteractionDiagnostic) {
-                        _nextInteractionDiagnostic=frame.sample.frameIndex+180;
-                        logger::warn("ROCK shoulder stash suppression refused, status={}",unsigned(routingStatus));
-                    }
+                    // ROCK's shoulder stash stays on while the backpack is worn:
+                    // what it puts in the inventory lands in the pack, which
+                    // mirrors the inventory.
                     for(unsigned i=0;i<collisionDisplays.size();++i) {
                         const auto& binding=collisionDisplays[i];
                         const auto& item=binding.item;
