@@ -1,6 +1,7 @@
 #include "PCH.h"
 #include "InventoryCapacity.h"
 #include "BackpackStorage.h"
+#include "BackpackSavedForms.h"
 #include "BackpackWeight.h"
 #include "BackpackItemService.h"
 #include "BackpackScene.h"
@@ -23,6 +24,12 @@ namespace rock_backpack
             return ref && !ref->IsDeleted() ? RE::NiPointer<RE::TESObjectREFR>(ref) : RE::NiPointer<RE::TESObjectREFR>{};
         }
         constexpr std::uint32_t bagRecord = 0x47414252, pendingRecord = 0x4E455052, managedRecord = 0x4B50424D;
+        // Saved forms (plugin and local ID) from these versions on: managed 2
+        // (reference, base), bag 3 (SavedBag, then its identity owner,
+        // container and reference; each SavedItem, then its form, reference and
+        // stack owner), pending 3 (the three cells, then the identity owner and
+        // reference). Earlier versions held raw form IDs, resolved through F4SE.
+        constexpr std::uint32_t kManagedVersion = 2, kBagVersion = 3, kRawManagedVersion = 1, kRawBagVersion = 2;
         struct SavedBag {
             std::uint64_t identity{};
             std::uint32_t container{}, reference{}, columns{}, rows{}, count{}, policy{2};
@@ -567,9 +574,13 @@ namespace rock_backpack
     void BackpackStorage::save(const F4SE::SerializationInterface* serial) try
     {
         auto& self = get(); std::scoped_lock lock(self._mutex);
+        auto* handler = RE::TESDataHandler::GetSingleton();
+        if (!handler) { logger::error("Backpack co-save failed: no data handler"); return; }
+        const saved_forms::Directory directory{*handler};
+        const auto form = [&](std::uint32_t id) { return saved_forms::write(serial, directory, id); };
         if (self._managedRecordPresent || self._backpackReference) {
-            const std::array<std::uint32_t,2> managed{self._backpackReference,self._backpackBase};
-            if (!serial->WriteRecord(managedRecord,1,managed.data(),sizeof(managed))) logger::error("Managed backpack save failed");
+            if (!serial->OpenRecord(managedRecord, kManagedVersion) || !form(self._backpackReference) || !form(self._backpackBase))
+                logger::error("Managed backpack save failed");
         }
         for (unsigned i = 0; i < kBags; ++i) if (const auto id = self._identities[i].load()) {
             const auto& bag = self._bags[i];
@@ -577,18 +588,23 @@ namespace rock_backpack
                 logger::error("Backpack inventory exceeds the native co-save record size"); return;
             }
             SavedBag header{id, bag.container, bag.reference, bag.grid.columns(), bag.grid.rows(), unsigned(bag.records.size())};
-            if (!serial->OpenRecord(bagRecord, 2) || !serial->WriteRecordData(&header, sizeof(header))) { logger::error("Backpack co-save header failed"); return; }
+            if (!serial->OpenRecord(bagRecord, kBagVersion) || !serial->WriteRecordData(&header, sizeof(header)) ||
+                !form(identity(id).base) || !form(bag.container) || !form(bag.reference)) { logger::error("Backpack co-save header failed"); return; }
             for (const auto& record : bag.records) {
                 const auto* item = bag.grid.find(record.id); if (!item) { logger::error("Backpack co-save ledger mismatch"); return; }
                 SavedItem saved{record.id, record.appearance, record.form, record.reference, record.stack.base, item->count,
                     item->placement.x, item->placement.y, record.stack.index, std::uint8_t(item->kind), std::uint8_t(item->placement.location), std::uint8_t(item->placement.rotated)};
-                if (!serial->WriteRecordData(&saved, sizeof(saved))) { logger::error("Backpack co-save item failed"); return; }
+                if (!serial->WriteRecordData(&saved, sizeof(saved)) || !form(saved.form) || !form(saved.reference) || !form(saved.stackBase)) {
+                    logger::error("Backpack co-save item failed"); return;
+                }
             }
         }
         self.saveNative(serial);
         if (self._pending.id && self._pending.bag<kBags) {
             const std::array<std::uint64_t, 3> pending{self._identities[self._pending.bag].load(), self._pending.id, self._pending.reference};
-            if (!serial->WriteRecord(pendingRecord, 2, pending.data(), sizeof(pending))) logger::error("Backpack pending transfer save failed");
+            if (!serial->OpenRecord(pendingRecord, kBagVersion) || !serial->WriteRecordData(pending.data(), sizeof(pending)) ||
+                !form(identity(pending[0]).base) || !form(std::uint32_t(pending[2])))
+                logger::error("Backpack pending transfer save failed");
         }
     }
     catch (...) { logger::error("Backpack serialization save failed"); }
@@ -606,14 +622,29 @@ namespace rock_backpack
     void BackpackStorage::load(const F4SE::SerializationInterface* serial) try
     {
         revert(serial); auto& self = get(); std::scoped_lock lock(self._mutex);
-        const auto remap = [&](std::uint32_t id) { return id ? serial->ResolveFormID(id).value_or(0) : 0; };
+        auto* handler = RE::TESDataHandler::GetSingleton();
+        if (!handler) { logger::error("Backpack co-save not read: no data handler; native contents preserved"); return; }
+        const saved_forms::Directory directory{*handler};
+        // Raw IDs of the earlier versions go through F4SE; saved forms arrive resolved.
+        bool savedForms{};
+        const auto remap = [&](std::uint32_t id) { return savedForms ? id : id ? serial->ResolveFormID(id).value_or(0) : 0; };
         std::array<std::uint64_t, 3> pending{};
+        bool pendingSaved{};
         std::uint32_t type{}, version{}, bytes{}; unsigned count{};
         for (unsigned n = 0; n < kBags*2+8 && serial->GetNextRecordInfo(type, version, bytes); ++n) {
             if(self.loadNative(serial,type,version,bytes)) continue;
-            if (type == managedRecord && version == 1 && bytes == 8) {
+            std::uint32_t remaining = bytes;
+            const auto readForm = [&](std::uint32_t& id) {
+                const auto resolved = saved_forms::read(serial, directory, remaining);
+                if (resolved) id = *resolved;
+                return resolved.has_value();
+            };
+            if (type == managedRecord && ((version == kRawManagedVersion && bytes == 8) || version == kManagedVersion)) {
                 std::array<std::uint32_t,2> managed{};
-                if (serial->ReadRecordData(managed.data(),sizeof(managed)) == sizeof(managed)) {
+                savedForms = version == kManagedVersion;
+                const bool read = savedForms ? readForm(managed[0]) && readForm(managed[1]) && !remaining :
+                                               serial->ReadRecordData(managed.data(),sizeof(managed)) == sizeof(managed);
+                if (read) {
                     self._backpackReference = remap(managed[0]); self._backpackBase = remap(managed[1]);
                     self._managedRecordPresent = true;
                     if (!self._backpackReference) logger::error("Saved managed backpack reference {:08X} cannot be resolved; existing ledgers retained, replacement refused",managed[0]);
@@ -622,13 +653,30 @@ namespace rock_backpack
             }
             // The old test inventories are intentionally retired. The managed
             // backpack reference is independent and survives this format change.
-            if (version != 2) continue;
-            if (type == pendingRecord && bytes == sizeof(pending)) { serial->ReadRecordData(pending.data(), sizeof(pending)); continue; }
+            if (version != kRawBagVersion && version != kBagVersion) continue;
+            savedForms = version == kBagVersion;
+            if (type == pendingRecord) {
+                std::array<std::uint64_t, 3> cells{};
+                if (savedForms) {
+                    std::uint32_t base{}, reference{};
+                    if (!saved_forms::take(serial, remaining, cells) || !readForm(base) || !readForm(reference) || remaining) continue;
+                    // The identity keeps its unique index; owner and reference are the resolved forms.
+                    cells[0] = key({base, identity(cells[0]).index}); cells[2] = reference;
+                    pending = cells; pendingSaved = true;
+                } else if (bytes == sizeof(pending)) {
+                    serial->ReadRecordData(pending.data(), sizeof(pending)); pendingSaved = false;
+                }
+                continue;
+            }
             if (type != bagRecord || count == kBags || bytes < sizeof(SavedBag)) continue;
             SavedBag header;
-            if (serial->ReadRecordData(&header, sizeof(header)) != sizeof(header) || header.policy != 2 ||
-                bytes != sizeof(header) + std::uint64_t(header.count) * sizeof(SavedItem) || !header.columns || !header.rows || header.columns > 32 || header.rows > 32) continue;
-            auto uid = identity(header.identity); uid.base = remap(uid.base);
+            if (!saved_forms::take(serial, remaining, header) || header.policy != 2 ||
+                (!savedForms && bytes != sizeof(header) + std::uint64_t(header.count) * sizeof(SavedItem)) ||
+                (savedForms && header.count > remaining / sizeof(SavedItem)) ||
+                !header.columns || !header.rows || header.columns > 32 || header.rows > 32) continue;
+            auto uid = identity(header.identity);
+            if (savedForms && (!readForm(uid.base) || !readForm(header.container) || !readForm(header.reference))) continue;
+            uid.base = remap(uid.base);
             if (!uid) continue;
             Bag bag; bag.container = remap(header.container); bag.reference = remap(header.reference);
             if (!bag.container) continue;
@@ -639,8 +687,11 @@ namespace rock_backpack
             bag.grid = storage::Grid(header.columns, header.rows); bool valid = true;
             for (unsigned j = 0; j < header.count; ++j) {
                 SavedItem saved;
-                if (serial->ReadRecordData(&saved, sizeof(saved)) != sizeof(saved) || saved.rotated > 1 || !saved.id || saved.id == UINT64_MAX || !saved.appearance || saved.appearance > saved.id) { valid = false; break; }
-                Record record{saved.id, remap(saved.form), remap(saved.reference), {remap(saved.stackBase), saved.stackIndex}};
+                if (!saved_forms::take(serial, remaining, saved) || saved.rotated > 1 || !saved.id || saved.id == UINT64_MAX || !saved.appearance || saved.appearance > saved.id) { valid = false; break; }
+                // The checks below read the saved raw fields, as version 2 did; the record takes the resolved forms.
+                std::uint32_t form = saved.form, reference = saved.reference, stackBase = saved.stackBase;
+                if (savedForms && (!readForm(form) || !readForm(reference) || !readForm(stackBase))) { valid = false; break; }
+                Record record{saved.id, remap(form), remap(reference), {remap(stackBase), saved.stackIndex}};
                 record.appearance = saved.appearance;
                 if (saved.reserved[0] || saved.reserved[1] || saved.reserved[2] ||
                     (saved.reference && !storage::isWeapon(storage::Kind(saved.kind)))) { valid = false; break; }
@@ -653,9 +704,11 @@ namespace rock_backpack
                 if (bag.grid.insert(entry) != storage::Result::Ok) { valid = false; break; }
                 bag.records.push_back(std::move(record)); self._nextId = (std::max)(self._nextId, saved.id + 1);
             }
+            if (savedForms && remaining) valid = false;
             if (!valid) { logger::error("Backpack save contains an invalid layout; native container {:08X} preserved", bag.container); continue; }
             self._bags[count] = std::move(bag); self._identities[count++] = key(uid);
         }
+        savedForms = pendingSaved;
         if (pending[1]) {
             auto uid = identity(pending[0]); uid.base = remap(uid.base);
             for (unsigned i = 0; i < count; ++i) if (self._identities[i].load() == key(uid) && self._bags[i].grid.find(pending[1])) {
@@ -663,7 +716,7 @@ namespace rock_backpack
                 self._bags[i].grid.setBusy(pending[1], true); break;
             }
         }
-        logger::info("Backpack co-save restored {} bag inventories", count);
+        logger::info("Backpack co-save restored {} bag inventories (managed backpack {:08X})", count, self._backpackReference);
     }
     catch (...) { logger::error("Backpack serialization load failed; unprocessed native contents preserved"); }
 }

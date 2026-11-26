@@ -1,10 +1,16 @@
 #include "PCH.h"
 #include "BackpackStorage.h"
+#include "BackpackSavedForms.h"
 
 namespace rock_backpack
 {
     namespace {
         constexpr std::uint32_t layoutRecord=0x4C494252,deliveryRecord=0x44494252;
+        // Version 2 of both records: each struct as version 1 stored it, then
+        // its forms as saved forms (layout item: name, form, unique-ID owner;
+        // delivery: reference, form). Version 1 held raw form IDs, resolved
+        // through F4SE.
+        constexpr std::uint32_t kNativeVersion=2,kNativeRawVersion=1;
         struct Header { std::uint64_t nextId{},nextAppearance{},count{}; };
         struct Item {
             std::uint64_t id{},appearance{};
@@ -20,8 +26,11 @@ namespace rock_backpack
     void BackpackStorage::saveNative(const F4SE::SerializationInterface* serial) const
     {
         if(_native.records.size()>UINT32_MAX) { logger::error("Native inventory layout too large to save"); return; }
+        auto* handler=RE::TESDataHandler::GetSingleton();
+        if(!handler) { logger::error("Native backpack layout save failed: no data handler"); return; }
+        const saved_forms::Directory directory{*handler};
         const Header header{_native.nextId,_native.nextAppearance,_native.records.size()};
-        if(!serial->OpenRecord(layoutRecord,1) || !serial->WriteRecordData(&header,sizeof(header))) {
+        if(!serial->OpenRecord(layoutRecord,kNativeVersion) || !serial->WriteRecordData(&header,sizeof(header))) {
             logger::error("Native backpack layout save failed"); return;
         }
         for(const auto& record:_native.records) {
@@ -31,26 +40,40 @@ namespace rock_backpack
             const Item item{record.id,record.appearance,s.form,e->count,s.uniqueBase,e->placement.x,e->placement.y,s.weight,
                 s.uniqueIndex,std::uint8_t(e->kind),std::uint8_t(e->placement.location),std::uint8_t(e->placement.rotated),{},std::uint32_t(s.name.size())};
             if(!serial->WriteRecordData(&item,sizeof(item)) ||
-                (item.nameBytes && !serial->WriteRecordData(s.name.data(),item.nameBytes))) {
+                (item.nameBytes && !serial->WriteRecordData(s.name.data(),item.nameBytes)) ||
+                !saved_forms::write(serial,directory,item.form) || !saved_forms::write(serial,directory,item.uniqueBase)) {
                 logger::error("Native backpack layout item save failed"); return;
             }
         }
         if(_pending.id && _pending.bag==kBags) {
             const SavedDelivery delivery{_pending.id,_pending.reference,_nativePendingForm};
-            if(!serial->WriteRecord(deliveryRecord,1,&delivery,sizeof(delivery))) logger::error("Native backpack delivery save failed");
+            if(!serial->OpenRecord(deliveryRecord,kNativeVersion) || !serial->WriteRecordData(&delivery,sizeof(delivery)) ||
+                !saved_forms::write(serial,directory,delivery.reference) || !saved_forms::write(serial,directory,delivery.form))
+                logger::error("Native backpack delivery save failed");
         }
     }
     bool BackpackStorage::loadNative(const F4SE::SerializationInterface* serial,std::uint32_t type,std::uint32_t version,std::uint32_t bytes)
     {
         if(type!=layoutRecord && type!=deliveryRecord) return false;
-        const auto remap=[&](std::uint32_t id){return id?serial->ResolveFormID(id).value_or(0):0;};
-        if(version!=1) { logger::error("Unsupported native backpack layout version {}; native items preserved",version); return true; }
+        if(version!=kNativeRawVersion && version!=kNativeVersion) { logger::error("Unsupported native backpack layout version {}; native items preserved",version); return true; }
+        auto* handler=RE::TESDataHandler::GetSingleton();
+        if(!handler) { logger::error("Native backpack layout not read: no data handler; native items preserved"); return true; }
+        const saved_forms::Directory directory{*handler};
+        const bool savedForms=version==kNativeVersion;
+        // Version 1's raw IDs go through F4SE; version 2's forms arrive resolved.
+        const auto remap=[&](std::uint32_t id){return savedForms?id:id?serial->ResolveFormID(id).value_or(0):0;};
         if(type==deliveryRecord) {
             SavedDelivery delivery;
-            if(bytes==sizeof(delivery) && serial->ReadRecordData(&delivery,sizeof(delivery))==sizeof(delivery) && delivery.id) {
-                _pending={kBags,delivery.id,remap(delivery.reference)};
-                _nativePendingForm=remap(delivery.form); _loadedPending=true;
-            }
+            std::uint32_t remaining=bytes;
+            if(!saved_forms::take(serial,remaining,delivery) || !delivery.id) return true;
+            if(savedForms) {
+                const auto reference=saved_forms::read(serial,directory,remaining);
+                const auto form=reference?saved_forms::read(serial,directory,remaining):std::nullopt;
+                if(!form || remaining) { logger::error("Invalid native backpack delivery ignored"); return true; }
+                delivery.reference=*reference; delivery.form=*form;
+            } else if(remaining) return true;
+            _pending={kBags,delivery.id,remap(delivery.reference)};
+            _nativePendingForm=remap(delivery.form); _loadedPending=true;
             return true;
         }
         Header header;
@@ -69,9 +92,19 @@ namespace rock_backpack
             std::string name(item.nameBytes,'\0');
             if(item.nameBytes && serial->ReadRecordData(name.data(),item.nameBytes)!=item.nameBytes) { valid=false; break; }
             consumed+=item.nameBytes;
+            bool lostBase=false;
+            if(savedForms) {
+                auto remaining=static_cast<std::uint32_t>(bytes-consumed);
+                const auto form=saved_forms::read(serial,directory,remaining);
+                const auto base=form?saved_forms::read(serial,directory,remaining):std::nullopt;
+                if(!base) { valid=false; break; }
+                consumed=bytes-remaining;
+                lostBase=item.uniqueBase && !*base;
+                item.form=*form; item.uniqueBase=*base;
+            }
             const auto form=remap(item.form); if(!form) continue;
             const auto uniqueBase=remap(item.uniqueBase);
-            if(item.uniqueBase && !uniqueBase) continue; // never guess a lost pinned identity by name
+            if((item.uniqueBase && !uniqueBase) || lostBase) continue; // never guess a lost pinned identity by name
             inventory_mirror::Record record{item.id,item.appearance};
             record.observed={form,0,item.count,uniqueBase,item.uniqueIndex,storage::Kind(item.kind),std::move(name),item.weight};
             // This is layout only. The first native snapshot supplies counts
