@@ -60,6 +60,7 @@ ctest --test-dir build-fast -C Release --output-on-failure
 | `preview/` | Desktop preview and its assets |
 | `plugin/ROCK_Backpack_spriggit/` | Plugin records in Spriggit format |
 | `assets/runtime/` | Backpack meshes, material and textures |
+| `assets/military_backapack/` | The Military Backpack Collection the bundled backpack comes from: source models, conversion scripts and the built meshes, materials and textures of three backpacks and a tablet. Not part of the plugin build |
 | `tests/` | Unit and preview tests |
 
 ## Configuration

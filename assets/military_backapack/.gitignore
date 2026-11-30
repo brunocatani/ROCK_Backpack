@@ -1,0 +1,6 @@
+/build/
+/work/
+/.python-version
+/scripts/__pycache__/
+*.pyc
+AGENTS.md

@@ -5,7 +5,7 @@
   "target_game": "Fallout4VR",
   "runtime_scope": "player-owned wearable and one loose world instance",
   "source": {
-    "workspace_path": "secondary_projects/military_backapack/models/pbr-model-2.glb",
+    "workspace_path": "assets/military_backapack/models/pbr-model-2.glb",
     "bytes": 5816748,
     "sha256": "272b03c6a204cd3695a3d9d678eab5a45f055f3d61295b267e285f52c31e2590",
     "vertices": 57517,

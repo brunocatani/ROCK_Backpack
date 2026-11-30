@@ -1,0 +1,3 @@
+source: F:\fo4dev\devtools\nifskope-upgraded\nifskope-cli\lib\meshoptimizer
+commit: 3bc0641d0a483e29693c43bc4806757a567955b8
+describe: v1.0.1-183-g3bc0641d

@@ -1,0 +1,142 @@
+{
+  "schema_version": 2,
+  "sources": {
+    "original": {
+      "path": "F:\\fo4dev\\tactical backpack 3d model.glb",
+      "bytes": 94915584,
+      "sha256": "aade3b4df90cab5a9496e0ba92c3b16cf90eeba59bed793700580551746d4efb",
+      "vertices": 1005682,
+      "triangles": 1925491
+    },
+    "optimized": {
+      "path": "F:\\fo4dev\\optimized.glb",
+      "bytes": 42148452,
+      "sha256": "96c8d21d859648fb316b8c863d4e73e6890d68dfa86f613f853ad70579d92b44",
+      "vertices": 50650,
+      "triangles": 74998
+    },
+    "pbr_optimized": {
+      "path": "models\\pbr_optimized.glb",
+      "bytes": 51158132,
+      "sha256": "e10e82cc362e0727a4b98857e315d84c233c52ba1aa9e1f2d1e6f6475122bf9a",
+      "vertices": 50613,
+      "triangles": 74998,
+      "material": {
+        "alpha_mode": "OPAQUE",
+        "double_sided": true,
+        "declared_extensions": [
+          "KHR_materials_volume"
+        ],
+        "materialized_extensions": [],
+        "base_color_texture": "8192x8192 JPEG",
+        "normal_texture": "4096x4096 RGBA",
+        "metallic_roughness_texture": "4096x4096 RGB",
+        "metallic_roughness_channels": {
+          "red": "unused placeholder",
+          "green": "roughness",
+          "blue": "metalness"
+        }
+      }
+    },
+    "pbr_model_2": {
+      "path": "models\\pbr-model-2.glb",
+      "bytes": 5816748,
+      "sha256": "272b03c6a204cd3695a3d9d678eab5a45f055f3d61295b267e285f52c31e2590",
+      "vertices": 57517,
+      "triangles": 74998,
+      "material": {
+        "alpha_mode": "OPAQUE",
+        "double_sided": false,
+        "declared_extensions": [
+          "KHR_materials_volume"
+        ],
+        "materialized_extensions": [],
+        "base_color_texture": "4096x4096 JPEG",
+        "normal_texture": "4096x4096 RGB",
+        "metallic_roughness_texture": "4096x4096 RGB",
+        "metallic_roughness_channels": {
+          "red": "unused placeholder",
+          "green": "roughness",
+          "blue": "metalness"
+        },
+        "roughness": {
+          "minimum": 0.18039216101169586,
+          "maximum": 1.0,
+          "mean": 0.9125413298606873
+        },
+        "metalness": {
+          "minimum": 0.0,
+          "maximum": 0.5960784554481506,
+          "mean": 0.04381406679749489
+        }
+      }
+    },
+    "pbr_model_3": {
+      "path": "models\\pbr-model-3.glb",
+      "bytes": 5286012,
+      "sha256": "2a75c95649a49bddcd834f5d816bccbf26fdc23b9f076830f3eb9844e667145c",
+      "vertices": 54367,
+      "triangles": 74997,
+      "material": {
+        "alpha_mode": "OPAQUE",
+        "double_sided": false,
+        "declared_extensions": [
+          "KHR_materials_volume"
+        ],
+        "materialized_extensions": [],
+        "base_color_texture": "4096x4096 JPEG",
+        "normal_texture": "4096x4096 RGB",
+        "metallic_roughness_texture": "4096x4096 RGB",
+        "metallic_roughness_channels": {
+          "red": "unused placeholder",
+          "green": "roughness",
+          "blue": "metalness"
+        },
+        "roughness": {
+          "minimum": 0.03921568766236305,
+          "maximum": 1.0,
+          "mean": 0.9586474895477295
+        },
+        "metalness": {
+          "minimum": 0.0,
+          "maximum": 0.5058823823928833,
+          "mean": 0.01613008975982666
+        }
+      }
+    },
+    "rugged_tablet_pda": {
+      "path": "models\\rugged-tablet-pda.glb",
+      "bytes": 9652688,
+      "sha256": "84e2cc83b669ae0a636ea7c56f5f700ad61edc9ad08b4732218ceebe83fe1ad6",
+      "vertices": 25980,
+      "triangles": 23128,
+      "material": {
+        "alpha_mode": "OPAQUE",
+        "double_sided": true,
+        "declared_extensions": [
+          "FB_ngon_encoding",
+          "KHR_materials_volume"
+        ],
+        "materialized_extensions": [],
+        "base_color_texture": "4096x4096 JPEG",
+        "normal_texture": "2048x2048 RGB JPEG",
+        "metallic_roughness_texture": "2048x2048 RGB PNG",
+        "metallic_roughness_channels": {
+          "red": "unused placeholder",
+          "green": "roughness",
+          "blue": "metalness"
+        },
+        "roughness": {
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "mean": 0.6516754627227783
+        },
+        "metalness": {
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "mean": 0.14020878076553345
+        }
+      }
+    }
+  }
+}

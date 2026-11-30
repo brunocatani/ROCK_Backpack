@@ -1,0 +1,13 @@
+FormKey: 000806:military_backapack.esp
+EditorID: RuggedTabletPDA
+ObjectBounds:
+  First: -11, -7, 0
+  Second: 11, 7, 5
+Name:
+  TargetLanguage: English
+  Value: Rugged Tablet PDA
+Model:
+  File: military_backapack\rugged_tablet_pda_go.nif
+  Data: 0x0400000000000000000000000000000000000000
+Value: 25
+Weight: 2

@@ -1,0 +1,23 @@
+FROM debian:bookworm-slim AS builder
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake g++ ninja-build \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /source
+COPY third_party/meshoptimizer /source/meshoptimizer
+
+RUN cmake \
+      -S /source/meshoptimizer \
+      -B /build \
+      -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DMESHOPT_BUILD_GLTFPACK=ON \
+      -DMESHOPT_INSTALL=OFF \
+    && cmake --build /build --target gltfpack -- -j2
+
+FROM debian:bookworm-slim
+
+COPY --from=builder /build/gltfpack /usr/local/bin/gltfpack
+
+ENTRYPOINT ["/usr/local/bin/gltfpack"]

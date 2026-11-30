@@ -1,0 +1,25 @@
+FormKey: 000805:military_backapack.esp
+EditorID: MilitaryBackpack03
+ObjectBounds:
+  First: -16, -19, -6
+  Second: 16, 16, 27
+Name:
+  TargetLanguage: English
+  Value: Military Backpack 3
+WorldModel:
+  Male:
+    Model:
+      File: military_backapack\military_backpack_03_go.nif
+      Data: 0x0400000000000000000000000000000000000000
+BipedBodyTemplate:
+  FirstPersonFlags:
+  - Unnamed54
+Race: 000019:Fallout4.esm
+Description:
+  TargetLanguage: English
+  Value: A large tan standalone military backpack.
+Armatures:
+- AddonIndex: 0
+  ArmorAddon: 000804:military_backapack.esp
+Weight: 4
+Unused: 0x000000

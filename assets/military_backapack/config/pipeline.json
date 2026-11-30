@@ -1,0 +1,163 @@
+{
+  "schema_version": 2,
+  "identity": {
+    "project": "military_backapack",
+    "display_name": "Military Backpack Collection",
+    "plugin": "military_backapack.esp",
+    "asset_namespace": "military_backapack"
+  },
+  "assets": [
+    {
+      "id": "military_backpack",
+      "artifact_role": "wearable_armor",
+      "source": "pbr_optimized",
+      "file_stem": "military_backpack",
+      "display_name": "Military Backpack",
+      "editor_id": "MilitaryBackpack",
+      "addon_editor_id": "MilitaryBackpackAA",
+      "arma_form_id": "000800",
+      "armo_form_id": "000801",
+      "description": "A rugged standalone military backpack.",
+      "weight": 4,
+      "minimum_preserved_holes": 1
+    },
+    {
+      "id": "military_backpack_02",
+      "artifact_role": "wearable_armor",
+      "source": "pbr_model_2",
+      "file_stem": "military_backpack_02",
+      "display_name": "Military Backpack 2",
+      "editor_id": "MilitaryBackpack02",
+      "addon_editor_id": "MilitaryBackpack02AA",
+      "arma_form_id": "000802",
+      "armo_form_id": "000803",
+      "description": "A compact tan standalone military backpack.",
+      "weight": 4,
+      "minimum_preserved_holes": 1
+    },
+    {
+      "id": "military_backpack_03",
+      "artifact_role": "wearable_armor",
+      "source": "pbr_model_3",
+      "file_stem": "military_backpack_03",
+      "display_name": "Military Backpack 3",
+      "editor_id": "MilitaryBackpack03",
+      "addon_editor_id": "MilitaryBackpack03AA",
+      "arma_form_id": "000804",
+      "armo_form_id": "000805",
+      "description": "A large tan standalone military backpack.",
+      "weight": 4,
+      "minimum_preserved_holes": 2,
+      "collision": {
+        "columns": 2,
+        "rows": 2,
+        "maximum_per_hull_hole_overlap_fraction": 0.0014
+      }
+    },
+    {
+      "id": "rugged_tablet_pda",
+      "artifact_role": "misc_item",
+      "source": "rugged_tablet_pda",
+      "file_stem": "rugged_tablet_pda",
+      "display_name": "Rugged Tablet PDA",
+      "editor_id": "RuggedTabletPDA",
+      "misc_form_id": "000806",
+      "value": 25,
+      "weight": 2.0,
+      "minimum_preserved_holes": 0,
+      "world_fit": {
+        "preserve_proportions": true,
+        "source_to_nif_rotation": [
+          [1.0, 0.0, 0.0],
+          [0.0, 1.0, 0.0],
+          [0.0, 0.0, 1.0]
+        ],
+        "target_dimension": {
+          "axis": "x",
+          "game_units": 22.0
+        },
+        "center_x_game_units": 0.0,
+        "center_y_game_units": 0.0,
+        "ground_z_game_units": 0.0
+      },
+      "collision": {
+        "columns": 2,
+        "rows": 2,
+        "material_hash": 2113564165,
+        "mass_kg": 2.0
+      }
+    }
+  ],
+  "mesh": {
+    "target_triangle_ratio": 0.025,
+    "maximum_simplification_error": 0.005,
+    "wearable_fit": {
+      "preserve_proportions": true,
+      "height_game_units": 34.0,
+      "center_x_game_units": -0.08984375,
+      "body_side_y_game_units": -6.625,
+      "center_z_game_units": 96.90625
+    },
+    "bone": "Chest_Rear_Skin",
+    "bone_transform": {
+      "translation_game_units": [
+        0.00003889128129230812,
+        -0.8851165175437927,
+        91.2173843383789
+      ],
+      "rotation": [
+        [3.1667710231886304e-7, -4.7146968995548377e-7, -0.9999998211860657],
+        [-0.047842517495155334, 0.99885493516922, -4.860806370743376e-7],
+        [0.9988547563552856, 0.047842495143413544, 2.9375735266512493e-7]
+      ],
+      "scale": 1.0
+    },
+    "world_transform": {
+      "translation_game_units": [0.0, 95.0, -12.0],
+      "rotation": [
+        [-1.0, 7.239980277518043e-6, 0.0],
+        [2.6208656772608308e-11, 3.6199901387590216e-6, -1.0],
+        [-7.239980277518043e-6, -1.0, -3.6199901387590216e-6]
+      ],
+      "scale": 1.0
+    }
+  },
+  "textures": {
+    "maximum_dimension": 4096,
+    "specular_dimension": 4096,
+    "metalness_dimension": 4096,
+    "diffuse_format": "BC7_UNORM",
+    "normal_format": "BC5_UNORM",
+    "specular_format": "BC7_UNORM",
+    "metalness_format": "BC4_UNORM"
+  },
+  "nif": {
+    "root_template": "assets/templates/fo4_root.nif"
+  },
+  "collision": {
+    "columns": 4,
+    "rows": 5,
+    "maximum_points_per_hull": 32,
+    "overlap": 0.04,
+    "minimum_triangles_per_cell": 4,
+    "silhouette_resolution": 512,
+    "minimum_hole_pixels": 500,
+    "maximum_per_hull_hole_overlap_fraction": 0.001,
+    "minimum_triangle_coverage": 0.98,
+    "maximum_hulls": 128,
+    "minimum_physics_payload_bytes": 8193,
+    "maximum_physics_payload_bytes": 262144,
+    "havok_scale": 70.0,
+    "precision_game_units": 0.001,
+    "convex_radius_meters": 0.001,
+    "collision_layer": 4,
+    "material_hash": 3839073443,
+    "mass_kg": 2.0
+  },
+  "material": {
+    "template": "assets/templates/fo4_backpack_material.bgsm",
+    "cubemap": "Shared/Cubemaps/MetalShineBrushedTopCube_e.dds",
+    "specular_strength": 1.0,
+    "smoothness": 1.0
+  }
+}
