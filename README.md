@@ -13,10 +13,17 @@ A physical backpack for Fallout 4 VR, built on [ROCK](https://github.com/brunoca
 
 ## Requirements
 
-- Fallout 4 VR with F4SE VR
-- [ROCK](https://github.com/brunocatani/ROCK) with Grab 2.2 (its next release after 1.0.3)
-- RPS UI Framework (draws the panels)
+- Fallout 4 VR with [F4SEVR](https://f4se.silverlock.org/)
+- [ROCK](https://www.nexusmods.com/fallout4/mods/108881) 1.0.4 or newer
+- [RPS UI Framework](https://www.nexusmods.com/fallout4/mods/108951) 2.0.2 or newer, which draws the panels
 - Optional: Virtual Holsters, so holstered weapons stay out of the backpack
+- Optional: [VR Vanilla Fixes](https://github.com/brunocatani/VR_Vanilla_Fixes/releases/latest), which hides the invisible parts of weapons on the mounts
+
+## Installing
+
+Install the zip from [Releases](https://github.com/brunocatani/ROCK_Backpack/releases/latest) with your mod manager and enable `ROCK_Backpack.esp`. The zip holds the plugin (`F4SE/Plugins/ROCKBackpack.dll`), `ROCK_Backpack.esp` and the backpack's meshes, material and textures.
+
+The backpack is the armor **Military Backpack 2**. Nothing in the world hands it out yet: open the console, find it with `help "Military Backpack 2" 4` and add it with `player.additem <id> 1`.
 
 ## Building
 
